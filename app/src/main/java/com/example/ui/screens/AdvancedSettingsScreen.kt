@@ -142,7 +142,7 @@ fun AdvancedSettingsScreen(
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
-      modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
+      modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().testTag("advanced_settings_list"),
       contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

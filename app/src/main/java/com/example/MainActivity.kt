@@ -74,18 +74,18 @@ import com.example.ui.theme.IceContainer
 
 private const val ROUTE_ADVANCED_SETTINGS = "advanced_settings"
 
-private sealed class AppTab(
+private enum class AppTab(
   val route: String,
   val label: String,
   val selectedIcon: ImageVector,
   val unselectedIcon: ImageVector,
 ) {
-  data object Home : AppTab("home", "الرئيسية", Icons.Filled.Home, Icons.Outlined.Home)
-  data object Recordings : AppTab("recordings", "التسجيلات", Icons.Filled.AudioFile, Icons.Outlined.AudioFile)
-  data object Settings : AppTab("settings", "الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings)
+  Home("home", "الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
+  Recordings("recordings", "التسجيلات", Icons.Filled.AudioFile, Icons.Outlined.AudioFile),
+  Settings("settings", "الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings);
 
   companion object {
-    val items = listOf(Home, Recordings, Settings)
+    val items: List<AppTab> get() = entries
   }
 }
 
