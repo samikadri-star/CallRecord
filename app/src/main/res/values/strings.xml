@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مسجل المكالمات</string>
+    <string name="welcome_title">أهلاً بك في مسجل المكالمات الذكي</string>
+    <string name="welcome_subtitle">تسجيل تلقائي عالي الجودة بصيغة MP3 وحماية متكاملة لخصوصيتك</string>
+    <string name="developer_credit">تصميم وتطوير: سامي القادري ٧٧٧٤٨٤١٦٠</string>
+    <string name="notification_channel_name">خدمة تسجيل المكالمات</string>
+    <string name="notification_channel_desc">إشعار مستمر أثناء تسجيل المكالمات تلقائياً بصيغة MP3</string>
+    <string name="notification_recording_title">جاري تسجيل المكالمة...</string>
+    <string name="notification_recording_text">يتم الحفظ تلقائياً بجودة MP3 عالية</string>
+    <string name="share_recording_title">مشاركة التسجيل الصوتي</string>
+</resources>

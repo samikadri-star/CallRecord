@@ -1,0 +1,6 @@
+{
+  "name": "مسجل المكالمات",
+  "description": "تطبيق أندرويد لتسجيل المكالمات تلقائياً وحفظها بصيغة MP3 بجودة عالية مع إمكانية المشاركة والحماية بكلمة مرور.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
