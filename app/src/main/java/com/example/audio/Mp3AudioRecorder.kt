@@ -3,11 +3,15 @@ package com.example.audio
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.media.audiofx.AutomaticGainControl
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
 import com.example.data.CallAudioSourceMode
@@ -42,11 +46,14 @@ data class RecordingOutcome(
 class Mp3AudioRecorder(private val context: Context) {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val recorderLock = Any()
   private var recordingJob: Job? = null
-  private var audioRecord: AudioRecord? = null
+  @Volatile private var audioRecord: AudioRecord? = null
   private var agc: AutomaticGainControl? = null
+  private var recordingCallbackApi29: AudioManager.AudioRecordingCallback? = null
 
   @Volatile private var isRecordingFlag = false
+  @Volatile private var silencedBySystemFlag = false
   private var resolvedPathOrUri: String? = null
   private var resolvedFileSizeBytes: Long = 0L
   private var startTimeMillis: Long = 0L
@@ -86,12 +93,15 @@ class Mp3AudioRecorder(private val context: Context) {
         sources = candidateSources,
         sampleRates = sampleRates,
         probeNonSilence = preferVoiceCallSource,
+        allowNonPrivate = preferVoiceCallSource,
       ) ?: return false
 
     val recorder = selected.recorder
     val effectiveSampleRate = selected.sampleRateHz
     val bufferSizeBytes = selected.bufferSizeBytes
     val prebufferedChunks = selected.initialChunks
+    val fallbackSources =
+      candidateSources.filterIndexed { index, _ -> index > selected.sourceIndex }
 
     val openedOutput = openTargetOutput(target, fallbackDir, fallbackFileName)
     if (openedOutput == null) {
@@ -99,11 +109,13 @@ class Mp3AudioRecorder(private val context: Context) {
       return false
     }
 
+    silencedBySystemFlag = false
+    registerSilenceMonitorIfSupported(recorder)
     if (voiceBoostEnabled) {
       attachAgcSafely(recorder.audioSessionId)
     }
 
-    audioRecord = recorder
+    synchronized(recorderLock) { audioRecord = recorder }
     resolvedPathOrUri = openedOutput.first
     resolvedFileSizeBytes = 0L
     activeBitrateKbps = bitrateKbps
@@ -117,13 +129,16 @@ class Mp3AudioRecorder(private val context: Context) {
     recordingJob =
       scope.launch {
         encodeLoop(
-          recorder = recorder,
+          initialRecorder = recorder,
           outputStream = openedOutput.second,
           bitrateKbps = bitrateKbps,
           sampleRateHz = effectiveSampleRate,
           bufferSizeShorts = (bufferSizeBytes / 2).coerceAtLeast(1024),
+          bufferSizeBytes = bufferSizeBytes,
           voiceBoostEnabled = voiceBoostEnabled,
           initialChunks = prebufferedChunks,
+          fallbackSources = fallbackSources,
+          allowNonPrivate = preferVoiceCallSource,
         )
       }
     return true
@@ -134,6 +149,7 @@ class Mp3AudioRecorder(private val context: Context) {
     val sampleRateHz: Int,
     val bufferSizeBytes: Int,
     val initialChunks: List<ShortArray>,
+    val sourceIndex: Int,
   )
 
   private fun buildSourceCandidates(
@@ -152,6 +168,7 @@ class Mp3AudioRecorder(private val context: Context) {
         listOf(
           MediaRecorder.AudioSource.VOICE_CALL,
           MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.UNPROCESSED,
           MediaRecorder.AudioSource.MIC,
           MediaRecorder.AudioSource.DEFAULT,
           MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -160,10 +177,19 @@ class Mp3AudioRecorder(private val context: Context) {
         listOf(
           MediaRecorder.AudioSource.VOICE_CALL,
           MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.UNPROCESSED,
           MediaRecorder.AudioSource.MIC,
         )
       CallAudioSourceMode.VOICE_RECOGNITION ->
         listOf(
+          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.UNPROCESSED,
+          MediaRecorder.AudioSource.MIC,
+          MediaRecorder.AudioSource.DEFAULT,
+        )
+      CallAudioSourceMode.UNPROCESSED ->
+        listOf(
+          MediaRecorder.AudioSource.UNPROCESSED,
           MediaRecorder.AudioSource.VOICE_RECOGNITION,
           MediaRecorder.AudioSource.MIC,
           MediaRecorder.AudioSource.DEFAULT,
@@ -172,12 +198,14 @@ class Mp3AudioRecorder(private val context: Context) {
         listOf(
           MediaRecorder.AudioSource.MIC,
           MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.UNPROCESSED,
           MediaRecorder.AudioSource.DEFAULT,
         )
       CallAudioSourceMode.VOICE_COMMUNICATION ->
         listOf(
           MediaRecorder.AudioSource.VOICE_COMMUNICATION,
           MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.UNPROCESSED,
           MediaRecorder.AudioSource.MIC,
         )
     }.distinct()
@@ -193,14 +221,62 @@ class Mp3AudioRecorder(private val context: Context) {
     return list.distinct()
   }
 
+  private fun createAudioRecord(
+    source: Int,
+    sampleRateHz: Int,
+    bufferSizeBytes: Int,
+    allowNonPrivate: Boolean,
+  ): AudioRecord? {
+    val audioFormat =
+      AudioFormat.Builder()
+        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+        .setSampleRate(sampleRateHz)
+        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+        .build()
+
+    val builder =
+      AudioRecord.Builder()
+        .setAudioSource(source)
+        .setAudioFormat(audioFormat)
+        .setBufferSizeInBytes(bufferSizeBytes)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && allowNonPrivate) {
+      try {
+        builder.setPrivacySensitive(false)
+      } catch (_: Exception) {
+      }
+    }
+
+    return try {
+      builder.build()
+    } catch (_: SecurityException) {
+      null
+    } catch (_: IllegalArgumentException) {
+      null
+    } catch (_: UnsupportedOperationException) {
+      try {
+        AudioRecord(
+          source,
+          sampleRateHz,
+          AudioFormat.CHANNEL_IN_MONO,
+          AudioFormat.ENCODING_PCM_16BIT,
+          bufferSizeBytes,
+        )
+      } catch (_: Exception) {
+        null
+      }
+    }
+  }
+
   private fun selectWorkingRecorder(
     sources: List<Int>,
     sampleRates: List<Int>,
     probeNonSilence: Boolean,
+    allowNonPrivate: Boolean,
   ): SelectedRecorder? {
     var fallbackZeroSilenceCandidate: SelectedRecorder? = null
 
-    for (source in sources) {
+    for ((sourceIdx, source) in sources.withIndex()) {
       for (rate in sampleRates) {
         val minBufferBytes =
           AudioRecord.getMinBufferSize(
@@ -211,20 +287,7 @@ class Mp3AudioRecorder(private val context: Context) {
         if (minBufferBytes <= 0) continue
 
         val bufferSizeBytes = maxOf(minBufferBytes * 2, rate / 5 * 2)
-        val candidate =
-          try {
-            AudioRecord(
-              source,
-              rate,
-              AudioFormat.CHANNEL_IN_MONO,
-              AudioFormat.ENCODING_PCM_16BIT,
-              bufferSizeBytes,
-            )
-          } catch (_: SecurityException) {
-            null
-          } catch (_: IllegalArgumentException) {
-            null
-          } ?: continue
+        val candidate = createAudioRecord(source, rate, bufferSizeBytes, allowNonPrivate) ?: continue
 
         if (candidate.state != AudioRecord.STATE_INITIALIZED) {
           candidate.release()
@@ -284,7 +347,7 @@ class Mp3AudioRecorder(private val context: Context) {
         if (probeNonSilence && !hasNonZeroSample) {
           if (fallbackZeroSilenceCandidate == null) {
             fallbackZeroSilenceCandidate =
-              SelectedRecorder(candidate, rate, bufferSizeBytes, capturedChunks)
+              SelectedRecorder(candidate, rate, bufferSizeBytes, capturedChunks, sourceIdx)
           } else {
             cleanupAudioRecordInstance(candidate)
           }
@@ -293,14 +356,70 @@ class Mp3AudioRecorder(private val context: Context) {
 
         // Found an active non-silent recorder; release any silent backup we held.
         fallbackZeroSilenceCandidate?.let { cleanupAudioRecordInstance(it.recorder) }
-        return SelectedRecorder(candidate, rate, bufferSizeBytes, capturedChunks)
+        return SelectedRecorder(candidate, rate, bufferSizeBytes, capturedChunks, sourceIdx)
       }
     }
 
     return fallbackZeroSilenceCandidate
   }
 
+  private fun registerSilenceMonitorIfSupported(record: AudioRecord) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    unregisterSilenceMonitor(record)
+    val callback =
+      object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+          val matching =
+            configs?.firstOrNull { it.clientAudioSessionId == record.audioSessionId }
+          if (matching != null && matching.isClientSilenced) {
+            silencedBySystemFlag = true
+          }
+        }
+      }
+    try {
+      record.registerAudioRecordingCallback(context.mainExecutor, callback)
+      recordingCallbackApi29 = callback
+    } catch (_: Exception) {
+      recordingCallbackApi29 = null
+    }
+  }
+
+  private fun unregisterSilenceMonitor(record: AudioRecord?) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val cb = recordingCallbackApi29 ?: return
+    recordingCallbackApi29 = null
+    try {
+      record?.unregisterAudioRecordingCallback(cb)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun tryOpenFallbackSourceSameRate(
+    source: Int,
+    sampleRateHz: Int,
+    bufferSizeBytes: Int,
+    allowNonPrivate: Boolean,
+  ): AudioRecord? {
+    val candidate = createAudioRecord(source, sampleRateHz, bufferSizeBytes, allowNonPrivate) ?: return null
+    if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+      candidate.release()
+      return null
+    }
+    return try {
+      candidate.startRecording()
+      candidate
+    } catch (_: Exception) {
+      cleanupAudioRecordInstance(candidate)
+      null
+    }
+  }
+
   private fun attachAgcSafely(audioSessionId: Int) {
+    try {
+      agc?.release()
+    } catch (_: Exception) {
+    }
+    agc = null
     try {
       if (AutomaticGainControl.isAvailable()) {
         agc =
@@ -385,13 +504,16 @@ class Mp3AudioRecorder(private val context: Context) {
   }
 
   private fun encodeLoop(
-    recorder: AudioRecord,
+    initialRecorder: AudioRecord,
     outputStream: OutputStream,
     bitrateKbps: Int,
     sampleRateHz: Int,
     bufferSizeShorts: Int,
+    bufferSizeBytes: Int,
     voiceBoostEnabled: Boolean,
     initialChunks: List<ShortArray>,
+    fallbackSources: List<Int>,
+    allowNonPrivate: Boolean,
   ) {
     val encoder =
       Jump3rMp3Encoder(
@@ -399,6 +521,9 @@ class Mp3AudioRecorder(private val context: Context) {
         bitrateKbps = bitrateKbps,
       )
 
+    var activeRecorder = initialRecorder
+    var fallbackCursor = 0
+    var consecutiveSilentChunks = 0
     val pcmShorts = ShortArray(bufferSizeShorts)
     val pcmInts = IntArray(bufferSizeShorts)
     val mp3Buffer = ByteArray((1.25 * bufferSizeShorts + 7200).toInt())
@@ -423,8 +548,61 @@ class Mp3AudioRecorder(private val context: Context) {
         }
 
         while (isRecordingFlag && scope.isActive) {
-          val readCount = recorder.read(pcmShorts, 0, pcmShorts.size)
+          val readCount =
+            try {
+              activeRecorder.read(pcmShorts, 0, pcmShorts.size)
+            } catch (_: Exception) {
+              -1
+            }
+
           if (readCount > 0) {
+            var peak = 0
+            for (i in 0 until readCount) {
+              val v = abs(pcmShorts[i].toInt())
+              if (v > peak) peak = v
+            }
+            if (peak <= 2) {
+              consecutiveSilentChunks++
+            } else {
+              consecutiveSilentChunks = 0
+            }
+
+            // If OS silences this stream mid-call (e.g. VOICE_CALL or VOICE_COMMUNICATION),
+            // hot-swap to next available audio source without interrupting MP3 encoding.
+            val shouldHotSwap =
+              fallbackCursor < fallbackSources.size &&
+                (silencedBySystemFlag || (allowNonPrivate && consecutiveSilentChunks >= 12))
+
+            if (shouldHotSwap) {
+              while (fallbackCursor < fallbackSources.size && isRecordingFlag) {
+                val nextSource = fallbackSources[fallbackCursor++]
+                val replacement =
+                  tryOpenFallbackSourceSameRate(
+                    source = nextSource,
+                    sampleRateHz = sampleRateHz,
+                    bufferSizeBytes = bufferSizeBytes,
+                    allowNonPrivate = allowNonPrivate,
+                  )
+                if (replacement != null) {
+                  unregisterSilenceMonitor(activeRecorder)
+                  cleanupAudioRecordInstance(activeRecorder)
+                  activeRecorder = replacement
+                  silencedBySystemFlag = false
+                  consecutiveSilentChunks = 0
+                  registerSilenceMonitorIfSupported(activeRecorder)
+                  if (voiceBoostEnabled) {
+                    attachAgcSafely(activeRecorder.audioSessionId)
+                  }
+                  synchronized(recorderLock) {
+                    if (isRecordingFlag) {
+                      audioRecord = activeRecorder
+                    }
+                  }
+                  break
+                }
+              }
+            }
+
             if (voiceBoostEnabled) {
               applyAdaptiveVoiceBoost(pcmShorts, readCount)
             }
@@ -456,15 +634,16 @@ class Mp3AudioRecorder(private val context: Context) {
       val v = abs(samples[i].toInt())
       if (v > peak) peak = v
     }
-    // Skip boosting pure background noise floor; gently lift quiet voice (e.g. caller from earpiece)
+    // Skip boosting pure background noise floor; aggressively lift quiet remote speech
+    // (e.g. from earpiece/speaker) while limiting loud local speech smoothly.
     val desiredGain =
       when {
-        peak < 60 -> 1.0f
-        peak < 4500 -> (14000f / peak.toFloat()).coerceIn(1.0f, 5.5f)
+        peak < 35 -> 1.0f
+        peak < 3500 -> (16500f / peak.toFloat()).coerceIn(1.2f, 8.0f)
         peak > 24000 -> (26000f / peak.toFloat()).coerceIn(0.6f, 1.0f)
-        else -> 1.25f
+        else -> 1.35f
       }
-    smoothBoostGain = smoothBoostGain * 0.7f + desiredGain * 0.3f
+    smoothBoostGain = smoothBoostGain * 0.65f + desiredGain * 0.35f
 
     if (smoothBoostGain > 1.02f || smoothBoostGain < 0.98f) {
       for (i in 0 until count) {
@@ -489,10 +668,12 @@ class Mp3AudioRecorder(private val context: Context) {
   suspend fun stop(): RecordingOutcome? {
     if (!isRecordingFlag) return null
     isRecordingFlag = false
-    try {
-      audioRecord?.stop()
-    } catch (_: IllegalStateException) {
-      // Ignore if already stopped
+    synchronized(recorderLock) {
+      try {
+        audioRecord?.stop()
+      } catch (_: IllegalStateException) {
+        // Ignore if already stopped
+      }
     }
     recordingJob?.join()
     recordingJob = null
@@ -547,15 +728,18 @@ class Mp3AudioRecorder(private val context: Context) {
   }
 
   private fun cleanupRecorder() {
-    try {
-      agc?.release()
-    } catch (_: Exception) {
+    synchronized(recorderLock) {
+      unregisterSilenceMonitor(audioRecord)
+      try {
+        agc?.release()
+      } catch (_: Exception) {
+      }
+      agc = null
+      try {
+        audioRecord?.release()
+      } catch (_: Exception) {
+      }
+      audioRecord = null
     }
-    agc = null
-    try {
-      audioRecord?.release()
-    } catch (_: Exception) {
-    }
-    audioRecord = null
   }
 }

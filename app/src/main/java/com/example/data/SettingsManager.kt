@@ -78,6 +78,11 @@ enum class CallAudioSourceMode(
     arabicTitle = "ميكروفون عالي الحساسية (VOICE_RECOGNITION)",
     arabicSubtitle = "حساسية أعلى لصوت الطرفين بدون كتم تصفية المكالمات",
   ),
+  UNPROCESSED(
+    storageValue = "UNPROCESSED",
+    arabicTitle = "صوت خام بدون إلغاء الصدى (UNPROCESSED)",
+    arabicSubtitle = "يمنع فلتر النظام من حذف صوت الطرف الآخر عند تشغيل السماعة",
+  ),
   MIC(
     storageValue = "MIC",
     arabicTitle = "الميكروفون القياسي (MIC)",

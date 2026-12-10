@@ -376,8 +376,20 @@ class CallRecorderService : Service() {
 
   private fun beginRecording(phoneNumber: String, direction: CallDirection) {
     serviceScope.launch {
+      if (direction != CallDirection.MANUAL) {
+        kotlinx.coroutines.delay(350L)
+      }
       recordingMutex.withLock {
         if (isCurrentlyRecording) return@withLock
+        if (direction != CallDirection.MANUAL && lastObservedCallState == TelephonyManager.CALL_STATE_IDLE) {
+          if (isMonitoringActive) {
+            startForegroundSafe(buildStandbyNotification())
+          } else {
+            stopForegroundCompat()
+            stopSelf()
+          }
+          return@withLock
+        }
 
         val settings = settingsManager.getCurrentSettings()
         val now = Date()

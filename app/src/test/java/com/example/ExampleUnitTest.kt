@@ -62,6 +62,7 @@ class ExampleUnitTest {
     assertEquals(StorageLocation.CUSTOM_FOLDER, StorageLocation.fromStorage("CUSTOM_FOLDER"))
     assertEquals(StorageLocation.APP_PRIVATE, StorageLocation.fromStorage(null))
     assertEquals(CallAudioSourceMode.VOICE_CALL, CallAudioSourceMode.fromStorage("VOICE_CALL"))
+    assertEquals(CallAudioSourceMode.UNPROCESSED, CallAudioSourceMode.fromStorage("UNPROCESSED"))
     assertEquals(CallAudioSourceMode.AUTO_SMART, CallAudioSourceMode.fromStorage("UNKNOWN"))
 
     val defaults = AppSettings()
