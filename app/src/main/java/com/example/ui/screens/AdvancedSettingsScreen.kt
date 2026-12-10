@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
@@ -291,7 +292,10 @@ fun AdvancedSettingsScreen(
                 testTag = "storage_location_${location.storageValue}",
                 onClick = {
                   if (location == StorageLocation.CUSTOM_FOLDER && settings.customStorageUri.isBlank()) {
-                    folderPickerLauncher.launch(null)
+                    try {
+                      folderPickerLauncher.launch(null)
+                    } catch (_: ActivityNotFoundException) {
+                    }
                   } else {
                     onSelectStorageLocation(location)
                   }
@@ -300,7 +304,12 @@ fun AdvancedSettingsScreen(
             }
 
             OutlinedButton(
-              onClick = { folderPickerLauncher.launch(null) },
+              onClick = {
+                try {
+                  folderPickerLauncher.launch(null)
+                } catch (_: ActivityNotFoundException) {
+                }
+              },
               shape = RoundedCornerShape(14.dp),
               border = BorderStroke(1.dp, OceanBlue),
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pick_custom_folder_button"),
@@ -361,7 +370,10 @@ fun AdvancedSettingsScreen(
                       Intent.ACTION_PICK,
                       ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                     )
-                  contactPickerLauncher.launch(pickIntent)
+                  try {
+                    contactPickerLauncher.launch(pickIntent)
+                  } catch (_: ActivityNotFoundException) {
+                  }
                 },
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, OceanBlue),

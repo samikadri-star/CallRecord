@@ -45,6 +45,7 @@ abstract class AppDatabase : RoomDatabase() {
           "call_recorder_db",
         )
           .addMigrations(MIGRATION_1_2)
+          .fallbackToDestructiveMigration(true)
           .build()
           .also { INSTANCE = it }
       }

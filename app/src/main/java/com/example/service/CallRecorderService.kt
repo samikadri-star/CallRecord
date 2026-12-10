@@ -92,11 +92,25 @@ class CallRecorderService : Service() {
         val directionName =
           intent.getStringExtra(EXTRA_DIRECTION) ?: CallDirection.INCOMING.storageValue
         val direction = CallDirection.fromStorage(directionName)
-        startForegroundWithNotification()
+        if (!startForegroundWithNotification()) {
+          RecordingSessionMonitor.clear()
+          stopSelf()
+          return START_NOT_STICKY
+        }
         beginRecording(phoneNumber, direction)
       }
       ACTION_STOP_RECORDING -> {
-        stopAndSaveRecording()
+        if (isCurrentlyRecording) {
+          stopAndSaveRecording()
+        } else {
+          RecordingSessionMonitor.clear()
+          stopSelf()
+        }
+      }
+      else -> {
+        if (!isCurrentlyRecording) {
+          stopSelf()
+        }
       }
     }
     return START_NOT_STICKY
@@ -213,16 +227,23 @@ class CallRecorderService : Service() {
     }
   }
 
-  private fun startForegroundWithNotification() {
+  private fun startForegroundWithNotification(): Boolean {
     val notification = buildNotification()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      startForeground(
-        NOTIFICATION_ID,
-        notification,
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-      )
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        startForeground(
+          NOTIFICATION_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+        )
+      } else {
+        startForeground(NOTIFICATION_ID, notification)
+      }
+      true
+    } catch (_: SecurityException) {
+      false
+    } catch (_: IllegalStateException) {
+      false
     }
   }
 
@@ -256,7 +277,7 @@ class CallRecorderService : Service() {
       )
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_call_record)
       .setContentTitle(getString(R.string.notification_recording_title))
       .setContentText(getString(R.string.notification_recording_text))
       .setOngoing(true)
@@ -313,7 +334,11 @@ class CallRecorderService : Service() {
         Intent(context, CallRecorderService::class.java).apply {
           action = ACTION_STOP_RECORDING
         }
-      context.startService(intent)
+      try {
+        context.startService(intent)
+      } catch (_: IllegalStateException) {
+        // Service is not running and background start is disallowed
+      }
     }
   }
 }

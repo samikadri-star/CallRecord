@@ -12,6 +12,7 @@ import com.example.data.CallDirection
 import com.example.data.CallRecordingRepository
 import com.example.data.SettingsManager
 import com.example.service.CallRecorderService
+import com.example.service.RecordingSessionMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,7 +72,9 @@ class CallStateReceiver : BroadcastReceiver() {
       TelephonyManager.EXTRA_STATE_IDLE -> {
         wasRinging = false
         lastPhoneNumber = ""
-        CallRecorderService.stopRecording(context.applicationContext)
+        if (RecordingSessionMonitor.status.value.isRecording) {
+          CallRecorderService.stopRecording(context.applicationContext)
+        }
       }
     }
   }

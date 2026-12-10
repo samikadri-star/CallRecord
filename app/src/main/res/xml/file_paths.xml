@@ -3,4 +3,7 @@
     <files-path
         name="recordings"
         path="recordings/" />
+    <external-files-path
+        name="external_recordings"
+        path="Music/CallRecordings/" />
 </paths>

@@ -162,14 +162,6 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
     }
   }
 
-  if (settings.isPinLockEnabled && !isUnlocked) {
-    PinLockScreen(
-      errorMessage = lockError,
-      onPinSubmitted = viewModel::verifyAndUnlockApp,
-    )
-    return
-  }
-
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = navBackStackEntry?.destination?.route ?: AppTab.Home.route
@@ -189,183 +181,190 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
     }
   }
 
-  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val useNavigationRail = maxWidth >= 600.dp
+  if (settings.isPinLockEnabled && !isUnlocked) {
+    PinLockScreen(
+      errorMessage = lockError,
+      onPinSubmitted = viewModel::verifyAndUnlockApp,
+    )
+  } else {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      val useNavigationRail = maxWidth >= 600.dp
 
-    Scaffold(
-      modifier = Modifier.fillMaxSize(),
-      contentWindowInsets = WindowInsets.safeDrawing,
-      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-      bottomBar = {
-        if (!useNavigationRail && isTopLevelRoute) {
-          NavigationBar(
-            windowInsets = WindowInsets.navigationBars,
-            containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-          ) {
-            AppTab.items.forEach { tab ->
-              val selected = currentRoute == tab.route
-              NavigationBarItem(
-                selected = selected,
-                onClick = { navigateToTab(tab) },
-                icon = {
-                  Icon(
-                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                    contentDescription = tab.label,
-                  )
-                },
-                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
-                colors =
-                  NavigationBarItemDefaults.colors(
-                    selectedIconColor = CobaltBlue,
-                    selectedTextColor = CobaltBlue,
-                    indicatorColor = IceContainer,
-                  ),
-                modifier = Modifier.testTag("nav_tab_${tab.route}"),
-              )
+      Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+          if (!useNavigationRail && isTopLevelRoute) {
+            NavigationBar(
+              windowInsets = WindowInsets.navigationBars,
+              containerColor = MaterialTheme.colorScheme.surface,
+              tonalElevation = 6.dp,
+            ) {
+              AppTab.items.forEach { tab ->
+                val selected = currentRoute == tab.route
+                NavigationBarItem(
+                  selected = selected,
+                  onClick = { navigateToTab(tab) },
+                  icon = {
+                    Icon(
+                      imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                      contentDescription = tab.label,
+                    )
+                  },
+                  label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                  colors =
+                    NavigationBarItemDefaults.colors(
+                      selectedIconColor = CobaltBlue,
+                      selectedTextColor = CobaltBlue,
+                      indicatorColor = IceContainer,
+                    ),
+                  modifier = Modifier.testTag("nav_tab_${tab.route}"),
+                )
+              }
             }
           }
-        }
-      },
-    ) { innerPadding ->
-      Row(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                colors =
-                  listOf(
-                    MaterialTheme.colorScheme.background,
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    MaterialTheme.colorScheme.background,
-                  )
+        },
+      ) { innerPadding ->
+        Row(
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .background(
+                Brush.verticalGradient(
+                  colors =
+                    listOf(
+                      MaterialTheme.colorScheme.background,
+                      MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                      MaterialTheme.colorScheme.background,
+                    )
+                )
               )
-            )
-            .padding(innerPadding)
-      ) {
-        if (useNavigationRail && isTopLevelRoute) {
-          NavigationRail(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ) {
-            AppTab.items.forEach { tab ->
-              val selected = currentRoute == tab.route
-              NavigationRailItem(
-                selected = selected,
-                onClick = { navigateToTab(tab) },
-                icon = {
-                  Icon(
-                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                    contentDescription = tab.label,
-                  )
-                },
-                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
-                colors =
-                  NavigationRailItemDefaults.colors(
-                    selectedIconColor = CobaltBlue,
-                    selectedTextColor = CobaltBlue,
-                    indicatorColor = IceContainer,
-                  ),
-                modifier = Modifier.testTag("rail_tab_${tab.route}"),
-              )
+              .padding(innerPadding)
+        ) {
+          if (useNavigationRail && isTopLevelRoute) {
+            NavigationRail(
+              containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+              AppTab.items.forEach { tab ->
+                val selected = currentRoute == tab.route
+                NavigationRailItem(
+                  selected = selected,
+                  onClick = { navigateToTab(tab) },
+                  icon = {
+                    Icon(
+                      imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                      contentDescription = tab.label,
+                    )
+                  },
+                  label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                  colors =
+                    NavigationRailItemDefaults.colors(
+                      selectedIconColor = CobaltBlue,
+                      selectedTextColor = CobaltBlue,
+                      indicatorColor = IceContainer,
+                    ),
+                  modifier = Modifier.testTag("rail_tab_${tab.route}"),
+                )
+              }
             }
           }
-        }
 
-        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-          NavHost(
-            navController = navController,
-            startDestination = AppTab.Home.route,
-          ) {
-            composable(AppTab.Home.route) {
-              HomeScreen(
-                settings = settings,
-                recordings = allRecordings,
-                liveRecording = liveRecording,
-                playbackState = playbackState,
-                permissionsGranted = permissionsGranted,
-                onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
-                onToggleAutoRecord = viewModel::toggleAutoRecord,
-                onStartOrStopManualRecording = viewModel::startOrStopManualRecording,
-                onLockAppNow = viewModel::lockAppNow,
-                onOpenAdvancedSettings = openAdvancedSettings,
-                onOpenAllRecordings = { navigateToTab(AppTab.Recordings) },
-                onPlayPause = viewModel::requestPlay,
-                onSeekTo = viewModel::seekTo,
-                onShare = viewModel::requestShare,
-                onToggleFavorite = viewModel::toggleFavorite,
-                onToggleProtected = viewModel::toggleRecordingProtection,
-                onRename = viewModel::renameRecording,
-                onDelete = viewModel::requestDelete,
-              )
-            }
+          Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+            NavHost(
+              navController = navController,
+              startDestination = AppTab.Home.route,
+            ) {
+              composable(AppTab.Home.route) {
+                HomeScreen(
+                  settings = settings,
+                  recordings = allRecordings,
+                  liveRecording = liveRecording,
+                  playbackState = playbackState,
+                  permissionsGranted = permissionsGranted,
+                  onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                  onToggleAutoRecord = viewModel::toggleAutoRecord,
+                  onStartOrStopManualRecording = viewModel::startOrStopManualRecording,
+                  onLockAppNow = viewModel::lockAppNow,
+                  onOpenAdvancedSettings = openAdvancedSettings,
+                  onOpenAllRecordings = { navigateToTab(AppTab.Recordings) },
+                  onPlayPause = viewModel::requestPlay,
+                  onSeekTo = viewModel::seekTo,
+                  onShare = viewModel::requestShare,
+                  onToggleFavorite = viewModel::toggleFavorite,
+                  onToggleProtected = viewModel::toggleRecordingProtection,
+                  onRename = viewModel::renameRecording,
+                  onDelete = viewModel::requestDelete,
+                )
+              }
 
-            composable(AppTab.Recordings.route) {
-              RecordingsScreen(
-                recordings = filteredRecordings,
-                searchQuery = searchQuery,
-                selectedFilter = selectedFilter,
-                playbackState = playbackState,
-                onSearchQueryChanged = viewModel::onSearchQueryChanged,
-                onFilterSelected = viewModel::onFilterSelected,
-                onPlayPause = viewModel::requestPlay,
-                onSeekTo = viewModel::seekTo,
-                onShare = viewModel::requestShare,
-                onToggleFavorite = viewModel::toggleFavorite,
-                onToggleProtected = viewModel::toggleRecordingProtection,
-                onRename = viewModel::renameRecording,
-                onDelete = viewModel::requestDelete,
-              )
-            }
+              composable(AppTab.Recordings.route) {
+                RecordingsScreen(
+                  recordings = filteredRecordings,
+                  searchQuery = searchQuery,
+                  selectedFilter = selectedFilter,
+                  playbackState = playbackState,
+                  onSearchQueryChanged = viewModel::onSearchQueryChanged,
+                  onFilterSelected = viewModel::onFilterSelected,
+                  onPlayPause = viewModel::requestPlay,
+                  onSeekTo = viewModel::seekTo,
+                  onShare = viewModel::requestShare,
+                  onToggleFavorite = viewModel::toggleFavorite,
+                  onToggleProtected = viewModel::toggleRecordingProtection,
+                  onRename = viewModel::renameRecording,
+                  onDelete = viewModel::requestDelete,
+                )
+              }
 
-            composable(AppTab.Settings.route) {
-              SettingsScreen(
-                settings = settings,
-                excludedContactsCount = excludedContacts.size,
-                permissionsGranted = permissionsGranted,
-                onToggleAutoRecord = viewModel::toggleAutoRecord,
-                onSelectAudioQuality = viewModel::selectAudioQuality,
-                onSavePin = viewModel::saveNewPin,
-                onDisablePin = viewModel::disablePinProtection,
-                onLockNow = viewModel::lockAppNow,
-                onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
-                onOpenAdvancedSettings = openAdvancedSettings,
-              )
-            }
+              composable(AppTab.Settings.route) {
+                SettingsScreen(
+                  settings = settings,
+                  excludedContactsCount = excludedContacts.size,
+                  permissionsGranted = permissionsGranted,
+                  onToggleAutoRecord = viewModel::toggleAutoRecord,
+                  onSelectAudioQuality = viewModel::selectAudioQuality,
+                  onSavePin = viewModel::saveNewPin,
+                  onDisablePin = viewModel::disablePinProtection,
+                  onLockNow = viewModel::lockAppNow,
+                  onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                  onOpenAdvancedSettings = openAdvancedSettings,
+                )
+              }
 
-            composable(ROUTE_ADVANCED_SETTINGS) {
-              AdvancedSettingsScreen(
-                settings = settings,
-                excludedContacts = excludedContacts,
-                internalStoragePath = viewModel.internalStorageDisplayPath(),
-                externalStoragePath = viewModel.externalStorageDisplayPath(),
-                onNavigateBack = { navController.popBackStack() },
-                onSelectAudioQuality = viewModel::selectAudioQuality,
-                onSelectSampleRate = viewModel::selectAudioSampleRate,
-                onSelectStorageLocation = viewModel::selectStorageLocation,
-                onCustomFolderPicked = viewModel::setCustomFolderUri,
-                onAddExcludedContact = viewModel::addExcludedContact,
-                onRemoveExcludedContact = viewModel::removeExcludedContact,
-              )
+              composable(ROUTE_ADVANCED_SETTINGS) {
+                AdvancedSettingsScreen(
+                  settings = settings,
+                  excludedContacts = excludedContacts,
+                  internalStoragePath = viewModel.internalStorageDisplayPath(),
+                  externalStoragePath = viewModel.externalStorageDisplayPath(),
+                  onNavigateBack = { navController.popBackStack() },
+                  onSelectAudioQuality = viewModel::selectAudioQuality,
+                  onSelectSampleRate = viewModel::selectAudioSampleRate,
+                  onSelectStorageLocation = viewModel::selectStorageLocation,
+                  onCustomFolderPicked = viewModel::setCustomFolderUri,
+                  onAddExcludedContact = viewModel::addExcludedContact,
+                  onRemoveExcludedContact = viewModel::removeExcludedContact,
+                )
+              }
             }
           }
         }
       }
     }
-  }
 
-  pendingAction?.let { action ->
-    val dialogTitle =
-      when (action) {
-        is PendingProtectedAction.Play -> "تشغيل تسجيل محمي"
-        is PendingProtectedAction.Share -> "مشاركة تسجيل محمي"
-        is PendingProtectedAction.Delete -> "حذف تسجيل محمي"
-        is PendingProtectedAction.UnlockRecording -> "إلغاء حماية التسجيل"
-      }
-    PinVerifyDialog(
-      title = dialogTitle,
-      onDismiss = viewModel::dismissPendingAction,
-      onVerify = viewModel::confirmPendingActionWithPin,
-    )
+    pendingAction?.let { action ->
+      val dialogTitle =
+        when (action) {
+          is PendingProtectedAction.Play -> "تشغيل تسجيل محمي"
+          is PendingProtectedAction.Share -> "مشاركة تسجيل محمي"
+          is PendingProtectedAction.Delete -> "حذف تسجيل محمي"
+          is PendingProtectedAction.UnlockRecording -> "إلغاء حماية التسجيل"
+        }
+      PinVerifyDialog(
+        title = dialogTitle,
+        onDismiss = viewModel::dismissPendingAction,
+        onVerify = viewModel::confirmPendingActionWithPin,
+      )
+    }
   }
 }

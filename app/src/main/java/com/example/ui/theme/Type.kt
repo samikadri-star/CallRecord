@@ -10,15 +10,10 @@ import com.example.R
 
 val CairoFontFamily = FontFamily(
   Font(R.font.cairo, FontWeight.Normal),
-  Font(R.font.cairo, FontWeight.Medium),
-  Font(R.font.cairo, FontWeight.SemiBold),
-  Font(R.font.cairo, FontWeight.Bold),
 )
 
 val TajawalFontFamily = FontFamily(
   Font(R.font.tajawal, FontWeight.Normal),
-  Font(R.font.tajawal, FontWeight.Medium),
-  Font(R.font.tajawal, FontWeight.Bold),
 )
 
 val Typography =
