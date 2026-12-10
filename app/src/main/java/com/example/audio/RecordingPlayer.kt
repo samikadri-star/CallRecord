@@ -1,6 +1,8 @@
 package com.example.audio
 
+import android.content.Context
 import android.media.MediaPlayer
+import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,7 +22,7 @@ data class PlaybackState(
   val errorMessage: String? = null,
 )
 
-class RecordingPlayer {
+class RecordingPlayer(private val context: Context) {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private var mediaPlayer: MediaPlayer? = null
@@ -29,7 +31,7 @@ class RecordingPlayer {
   private val _state = MutableStateFlow(PlaybackState())
   val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
-  fun playOrToggle(recordingId: Long, filePath: String) {
+  fun playOrToggle(recordingId: Long, filePathOrUri: String) {
     val current = _state.value
     if (current.activeRecordingId == recordingId && mediaPlayer != null) {
       if (current.isPlaying) {
@@ -44,7 +46,11 @@ class RecordingPlayer {
     try {
       val player =
         MediaPlayer().apply {
-          setDataSource(filePath)
+          if (filePathOrUri.startsWith("content://")) {
+            setDataSource(context, Uri.parse(filePathOrUri))
+          } else {
+            setDataSource(filePathOrUri)
+          }
           prepare()
           setOnCompletionListener {
             tickerJob?.cancel()
@@ -66,7 +72,7 @@ class RecordingPlayer {
           durationMs = player.duration.toLong().coerceAtLeast(0L),
         )
       startTicker()
-    } catch (e: Exception) {
+    } catch (_: Exception) {
       _state.value =
         PlaybackState(
           activeRecordingId = null,
@@ -108,12 +114,10 @@ class RecordingPlayer {
     try {
       mediaPlayer?.stop()
     } catch (_: Exception) {
-      // Ignore stop error if not started
     }
     try {
       mediaPlayer?.release()
     } catch (_: Exception) {
-      // Ignore release error
     }
     mediaPlayer = null
     _state.value = PlaybackState()

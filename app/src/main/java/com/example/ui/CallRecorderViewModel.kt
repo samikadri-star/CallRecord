@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.PlaybackState
@@ -9,10 +12,13 @@ import com.example.audio.ShareUtils
 import com.example.data.AppDatabase
 import com.example.data.AppSettings
 import com.example.data.AudioQuality
+import com.example.data.AudioSampleRate
 import com.example.data.CallDirection
 import com.example.data.CallRecordingEntity
 import com.example.data.CallRecordingRepository
+import com.example.data.ExcludedContactEntity
 import com.example.data.SettingsManager
+import com.example.data.StorageLocation
 import com.example.service.CallRecorderService
 import com.example.service.LiveRecordingStatus
 import com.example.service.RecordingSessionMonitor
@@ -41,9 +47,14 @@ sealed interface PendingProtectedAction {
 class CallRecorderViewModel(application: Application) : AndroidViewModel(application) {
 
   private val db = AppDatabase.getInstance(application)
-  private val repository = CallRecordingRepository(db.callRecordingDao(), application)
+  private val repository =
+    CallRecordingRepository(
+      dao = db.callRecordingDao(),
+      excludedContactDao = db.excludedContactDao(),
+      context = application,
+    )
   private val settingsManager = SettingsManager(application)
-  private val player = RecordingPlayer()
+  private val player = RecordingPlayer(application)
 
   val settings: StateFlow<AppSettings> =
     settingsManager.settingsFlow.stateIn(
@@ -63,6 +74,13 @@ class CallRecorderViewModel(application: Application) : AndroidViewModel(applica
 
   val allRecordings: StateFlow<List<CallRecordingEntity>> =
     repository.recordings.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000),
+      initialValue = emptyList(),
+    )
+
+  val excludedContacts: StateFlow<List<ExcludedContactEntity>> =
+    repository.excludedContacts.stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5000),
       initialValue = emptyList(),
@@ -109,6 +127,12 @@ class CallRecorderViewModel(application: Application) : AndroidViewModel(applica
     }
   }
 
+  fun internalStorageDisplayPath(): String =
+    repository.internalRecordingsDirectory().absolutePath
+
+  fun externalStorageDisplayPath(): String =
+    repository.externalAppRecordingsDirectory().absolutePath
+
   fun onSearchQueryChanged(query: String) {
     _searchQuery.value = query
   }
@@ -129,6 +153,58 @@ class CallRecorderViewModel(application: Application) : AndroidViewModel(applica
     viewModelScope.launch {
       settingsManager.setAudioQuality(quality)
       _uiMessage.value = "تم ضبط جودة التسجيل: ${quality.arabicTitle}"
+    }
+  }
+
+  fun selectAudioSampleRate(sampleRate: AudioSampleRate) {
+    viewModelScope.launch {
+      settingsManager.setAudioSampleRate(sampleRate)
+      _uiMessage.value = "تم ضبط معدل العينات: ${sampleRate.arabicLabel}"
+    }
+  }
+
+  fun selectStorageLocation(location: StorageLocation) {
+    viewModelScope.launch {
+      settingsManager.setStorageLocation(location)
+      _uiMessage.value = "تم تحديد مسار الحفظ: ${location.arabicTitle}"
+    }
+  }
+
+  fun setCustomFolderUri(treeUri: Uri) {
+    val context = getApplication<Application>()
+    try {
+      val takeFlags =
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+      context.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+    } catch (_: SecurityException) {
+      // Ignore if provider didn't grant persistable flag
+    }
+    val docId =
+      try {
+        DocumentsContract.getTreeDocumentId(treeUri)
+      } catch (_: Exception) {
+        treeUri.lastPathSegment ?: "مجلد مخصص"
+      }
+    val cleanLabel = docId.substringAfterLast(':').ifBlank { docId }
+    viewModelScope.launch {
+      settingsManager.setCustomStorage(treeUri.toString(), cleanLabel)
+      _uiMessage.value = "تم تحديد مجلد التخزين: $cleanLabel"
+    }
+  }
+
+  fun addExcludedContact(displayName: String, phoneNumber: String) {
+    viewModelScope.launch {
+      val added = repository.addExcludedContact(displayName, phoneNumber)
+      _uiMessage.value =
+        if (added) "تم استثناء جهة الاتصال من التسجيل التلقائي"
+        else "يرجى إدخال رقم صحيح غير مضاف مسبقاً"
+    }
+  }
+
+  fun removeExcludedContact(contact: ExcludedContactEntity) {
+    viewModelScope.launch {
+      repository.removeExcludedContact(contact.id)
+      _uiMessage.value = "تمت إزالة ${contact.displayName} من قائمة الاستثناءات"
     }
   }
 

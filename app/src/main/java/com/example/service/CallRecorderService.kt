@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -15,11 +16,13 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.Mp3AudioRecorder
+import com.example.audio.RecordingTarget
 import com.example.data.AppDatabase
 import com.example.data.CallDirection
 import com.example.data.CallRecordingEntity
 import com.example.data.CallRecordingRepository
 import com.example.data.SettingsManager
+import com.example.data.StorageLocation
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,7 +75,12 @@ class CallRecorderService : Service() {
     super.onCreate()
     recorder = Mp3AudioRecorder(applicationContext)
     val db = AppDatabase.getInstance(applicationContext)
-    repository = CallRecordingRepository(db.callRecordingDao(), applicationContext)
+    repository =
+      CallRecordingRepository(
+        dao = db.callRecordingDao(),
+        excludedContactDao = db.excludedContactDao(),
+        context = applicationContext,
+      )
     settingsManager = SettingsManager(applicationContext)
     createNotificationChannel()
   }
@@ -81,7 +89,8 @@ class CallRecorderService : Service() {
     when (intent?.action) {
       ACTION_START_RECORDING -> {
         val phoneNumber = intent.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()
-        val directionName = intent.getStringExtra(EXTRA_DIRECTION) ?: CallDirection.INCOMING.storageValue
+        val directionName =
+          intent.getStringExtra(EXTRA_DIRECTION) ?: CallDirection.INCOMING.storageValue
         val direction = CallDirection.fromStorage(directionName)
         startForegroundWithNotification()
         beginRecording(phoneNumber, direction)
@@ -97,9 +106,20 @@ class CallRecorderService : Service() {
     if (isCurrentlyRecording) return
 
     serviceScope.launch {
-      val quality = settingsManager.currentAudioQuality()
+      val settings = settingsManager.getCurrentSettings()
       val timeLabel = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-      val file = File(repository.recordingsDirectory(), "REC_${timeLabel}.mp3")
+      val fileName = "REC_${timeLabel}.mp3"
+
+      val fallbackDir = repository.internalRecordingsDirectory()
+      val target =
+        when {
+          settings.storageLocation == StorageLocation.CUSTOM_FOLDER &&
+            settings.customStorageUri.isNotBlank() ->
+            RecordingTarget.SafTree(Uri.parse(settings.customStorageUri), fileName)
+          settings.storageLocation == StorageLocation.APP_EXTERNAL ->
+            RecordingTarget.LocalFile(File(repository.externalAppRecordingsDirectory(), fileName))
+          else -> RecordingTarget.LocalFile(File(fallbackDir, fileName))
+        }
 
       val title =
         when {
@@ -111,9 +131,12 @@ class CallRecorderService : Service() {
 
       val started =
         recorder.start(
-          outputFile = file,
-          quality = quality,
+          target = target,
+          bitrateKbps = settings.audioQuality.bitrateKbps,
+          sampleRateHz = settings.sampleRate.hz,
           preferVoiceCallSource = direction != CallDirection.MANUAL,
+          fallbackDir = fallbackDir,
+          fallbackFileName = fileName,
         )
 
       if (!started) {
@@ -173,7 +196,7 @@ class CallRecorderService : Service() {
               title = activeTitle,
               phoneNumber = activePhoneNumber,
               callType = activeDirection.storageValue,
-              filePath = outcome.file.absolutePath,
+              filePath = outcome.pathOrUri,
               durationMs = outcome.durationMs,
               fileSizeBytes = outcome.fileSizeBytes,
               bitrateKbps = outcome.bitrateKbps,

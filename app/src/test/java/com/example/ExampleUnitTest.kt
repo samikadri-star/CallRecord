@@ -1,7 +1,11 @@
 package com.example
 
 import com.example.audio.Jump3rMp3Encoder
+import com.example.data.AudioSampleRate
+import com.example.data.ExcludedContactEntity
+import com.example.data.PhoneNumberUtils
 import com.example.data.PinSecurity
+import com.example.data.StorageLocation
 import com.example.ui.util.FormattingUtils
 import java.io.ByteArrayOutputStream
 import kotlin.math.sin
@@ -29,6 +33,32 @@ class ExampleUnitTest {
     assertEquals("01:01:05", FormattingUtils.formatDuration(3_665_000L))
     assertEquals("512 KB", FormattingUtils.formatFileSize(512L * 1024L))
     assertEquals("1.5 MB", FormattingUtils.formatFileSize(1_572_864L))
+  }
+
+  @Test
+  fun phoneNumberUtils_matchesExcludedNumbersAcrossFormats() {
+    val excluded =
+      listOf(
+        ExcludedContactEntity(
+          id = 1L,
+          displayName = "سامي القادري",
+          phoneNumber = "+967 777-484-160",
+          normalizedDigits = PhoneNumberUtils.normalizeDigits("+967 777-484-160"),
+        )
+      )
+
+    assertTrue(PhoneNumberUtils.matchesExcluded("777484160", excluded))
+    assertTrue(PhoneNumberUtils.matchesExcluded("00967777484160", excluded))
+    assertFalse(PhoneNumberUtils.matchesExcluded("771234567", excluded))
+    assertFalse(PhoneNumberUtils.matchesExcluded("", excluded))
+  }
+
+  @Test
+  fun advancedSettingsEnums_resolveDefaultsSafely() {
+    assertEquals(AudioSampleRate.RATE_48000, AudioSampleRate.fromHz(48000))
+    assertEquals(AudioSampleRate.RATE_44100, AudioSampleRate.fromHz(99999))
+    assertEquals(StorageLocation.CUSTOM_FOLDER, StorageLocation.fromStorage("CUSTOM_FOLDER"))
+    assertEquals(StorageLocation.APP_PRIVATE, StorageLocation.fromStorage(null))
   }
 
   @Test

@@ -6,10 +6,12 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
-import com.example.data.AudioQuality
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +23,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+sealed interface RecordingTarget {
+  data class LocalFile(val file: File) : RecordingTarget
+  data class SafTree(val treeUri: Uri, val fileName: String) : RecordingTarget
+}
+
 data class RecordingOutcome(
-  val file: File,
+  val pathOrUri: String,
   val durationMs: Long,
   val fileSizeBytes: Long,
   val bitrateKbps: Int,
@@ -36,9 +43,11 @@ class Mp3AudioRecorder(private val context: Context) {
   private var audioRecord: AudioRecord? = null
 
   @Volatile private var isRecordingFlag = false
-  private var currentFile: File? = null
+  private var resolvedPathOrUri: String? = null
+  private var resolvedFileSizeBytes: Long = 0L
   private var startTimeMillis: Long = 0L
-  private var activeQuality: AudioQuality = AudioQuality.HIGH_192
+  private var activeBitrateKbps: Int = 192
+  private var activeSampleRateHz: Int = 44100
 
   private val _amplitude = MutableStateFlow(0f)
   val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
@@ -46,7 +55,14 @@ class Mp3AudioRecorder(private val context: Context) {
   private val _elapsedMs = MutableStateFlow(0L)
   val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
 
-  fun start(outputFile: File, quality: AudioQuality, preferVoiceCallSource: Boolean): Boolean {
+  fun start(
+    target: RecordingTarget,
+    bitrateKbps: Int,
+    sampleRateHz: Int,
+    preferVoiceCallSource: Boolean,
+    fallbackDir: File,
+    fallbackFileName: String,
+  ): Boolean {
     if (isRecordingFlag) return false
     if (
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
@@ -55,16 +71,15 @@ class Mp3AudioRecorder(private val context: Context) {
       return false
     }
 
-    val sampleRate = quality.sampleRateHz
     val minBufferBytes =
       AudioRecord.getMinBufferSize(
-        sampleRate,
+        sampleRateHz,
         AudioFormat.CHANNEL_IN_MONO,
         AudioFormat.ENCODING_PCM_16BIT,
       )
     if (minBufferBytes <= 0) return false
 
-    val bufferSizeBytes = maxOf(minBufferBytes * 2, sampleRate / 5 * 2)
+    val bufferSizeBytes = maxOf(minBufferBytes * 2, sampleRateHz / 5 * 2)
     val sources =
       if (preferVoiceCallSource) {
         listOf(
@@ -82,7 +97,7 @@ class Mp3AudioRecorder(private val context: Context) {
         val candidate =
           AudioRecord(
             source,
-            sampleRate,
+            sampleRateHz,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
             bufferSizeBytes,
@@ -101,9 +116,17 @@ class Mp3AudioRecorder(private val context: Context) {
     }
 
     val recorder = initializedRecord ?: return false
+    val openedOutput = openTargetOutput(target, fallbackDir, fallbackFileName)
+    if (openedOutput == null) {
+      recorder.release()
+      return false
+    }
+
     audioRecord = recorder
-    currentFile = outputFile
-    activeQuality = quality
+    resolvedPathOrUri = openedOutput.first
+    resolvedFileSizeBytes = 0L
+    activeBitrateKbps = bitrateKbps
+    activeSampleRateHz = sampleRateHz
     startTimeMillis = System.currentTimeMillis()
     _elapsedMs.value = 0L
     _amplitude.value = 0f
@@ -112,6 +135,10 @@ class Mp3AudioRecorder(private val context: Context) {
     try {
       recorder.startRecording()
     } catch (_: IllegalStateException) {
+      try {
+        openedOutput.second.close()
+      } catch (_: Exception) {
+      }
       cleanupRecorder()
       isRecordingFlag = false
       return false
@@ -121,50 +148,88 @@ class Mp3AudioRecorder(private val context: Context) {
       scope.launch {
         encodeLoop(
           recorder = recorder,
-          outputFile = outputFile,
-          quality = quality,
+          outputStream = openedOutput.second,
+          bitrateKbps = bitrateKbps,
+          sampleRateHz = sampleRateHz,
           bufferSizeShorts = bufferSizeBytes / 2,
         )
       }
     return true
   }
 
+  private fun openTargetOutput(
+    target: RecordingTarget,
+    fallbackDir: File,
+    fallbackFileName: String,
+  ): Pair<String, OutputStream>? {
+    if (target is RecordingTarget.SafTree) {
+      try {
+        val treeDocId = DocumentsContract.getTreeDocumentId(target.treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(target.treeUri, treeDocId)
+        val createdUri =
+          DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            "audio/mpeg",
+            target.fileName,
+          )
+        if (createdUri != null) {
+          val stream = context.contentResolver.openOutputStream(createdUri)
+          if (stream != null) {
+            return createdUri.toString() to stream
+          }
+        }
+      } catch (_: Exception) {
+        // Fall back to internal app directory if SAF folder permission is unavailable
+      }
+    }
+
+    val localFile =
+      if (target is RecordingTarget.LocalFile) target.file
+      else File(fallbackDir, fallbackFileName)
+    localFile.parentFile?.mkdirs()
+    return localFile.absolutePath to FileOutputStream(localFile)
+  }
+
   private fun encodeLoop(
     recorder: AudioRecord,
-    outputFile: File,
-    quality: AudioQuality,
+    outputStream: OutputStream,
+    bitrateKbps: Int,
+    sampleRateHz: Int,
     bufferSizeShorts: Int,
   ) {
     val encoder =
       Jump3rMp3Encoder(
-        sampleRateHz = quality.sampleRateHz,
-        bitrateKbps = quality.bitrateKbps,
+        sampleRateHz = sampleRateHz,
+        bitrateKbps = bitrateKbps,
       )
 
     val pcmShorts = ShortArray(bufferSizeShorts)
     val pcmInts = IntArray(bufferSizeShorts)
     val mp3Buffer = ByteArray((1.25 * bufferSizeShorts + 7200).toInt())
+    var bytesWrittenTotal = 0L
 
-    outputFile.parentFile?.mkdirs()
-
-    FileOutputStream(outputFile).use { fos ->
+    outputStream.use { os ->
       while (isRecordingFlag && scope.isActive) {
         val readCount = recorder.read(pcmShorts, 0, pcmShorts.size)
         if (readCount > 0) {
           updateAmplitudeAndTime(pcmShorts, readCount)
           val encodedBytes = encoder.encodeMonoPcm16(pcmShorts, readCount, pcmInts, mp3Buffer)
           if (encodedBytes > 0) {
-            fos.write(mp3Buffer, 0, encodedBytes)
+            os.write(mp3Buffer, 0, encodedBytes)
+            bytesWrittenTotal += encodedBytes
           }
         }
       }
       val flushedBytes = encoder.flush(mp3Buffer)
       if (flushedBytes > 0) {
-        fos.write(mp3Buffer, 0, flushedBytes)
+        os.write(mp3Buffer, 0, flushedBytes)
+        bytesWrittenTotal += flushedBytes
       }
-      fos.flush()
+      os.flush()
     }
 
+    resolvedFileSizeBytes = bytesWrittenTotal
     encoder.close()
   }
 
@@ -192,20 +257,27 @@ class Mp3AudioRecorder(private val context: Context) {
     recordingJob = null
     cleanupRecorder()
 
-    val file = currentFile
+    val pathOrUri = resolvedPathOrUri
     val duration = (System.currentTimeMillis() - startTimeMillis).coerceAtLeast(500L)
     _amplitude.value = 0f
     _elapsedMs.value = 0L
 
-    if (file == null || !file.exists() || file.length() == 0L) {
+    if (pathOrUri.isNullOrBlank() || resolvedFileSizeBytes <= 0L) {
       return null
     }
+    val finalSize =
+      if (!pathOrUri.startsWith("content://")) {
+        File(pathOrUri).takeIf { it.exists() }?.length() ?: resolvedFileSizeBytes
+      } else {
+        resolvedFileSizeBytes
+      }
+
     return RecordingOutcome(
-      file = file,
+      pathOrUri = pathOrUri,
       durationMs = duration,
-      fileSizeBytes = file.length(),
-      bitrateKbps = activeQuality.bitrateKbps,
-      sampleRateHz = activeQuality.sampleRateHz,
+      fileSizeBytes = finalSize,
+      bitrateKbps = activeBitrateKbps,
+      sampleRateHz = activeSampleRateHz,
     )
   }
 
@@ -213,7 +285,6 @@ class Mp3AudioRecorder(private val context: Context) {
     try {
       audioRecord?.release()
     } catch (_: Exception) {
-      // Ignore cleanup errors
     }
     audioRecord = null
   }

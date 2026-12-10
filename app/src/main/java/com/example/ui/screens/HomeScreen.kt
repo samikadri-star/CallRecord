@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,6 +93,7 @@ fun HomeScreen(
   onToggleAutoRecord: (Boolean) -> Unit,
   onStartOrStopManualRecording: () -> Unit,
   onLockAppNow: () -> Unit,
+  onOpenAdvancedSettings: () -> Unit,
   onOpenAllRecordings: () -> Unit,
   onPlayPause: (CallRecordingEntity) -> Unit,
   onSeekTo: (Long) -> Unit,
@@ -116,6 +118,7 @@ fun HomeScreen(
         WelcomeHeroBanner(
           isPinLockEnabled = settings.isPinLockEnabled,
           onLockNow = onLockAppNow,
+          onOpenAdvancedSettings = onOpenAdvancedSettings,
         )
       }
 
@@ -224,6 +227,7 @@ fun HomeScreen(
 private fun WelcomeHeroBanner(
   isPinLockEnabled: Boolean,
   onLockNow: () -> Unit,
+  onOpenAdvancedSettings: () -> Unit,
 ) {
   Card(
     shape = RoundedCornerShape(26.dp),
@@ -286,21 +290,39 @@ private fun WelcomeHeroBanner(
             }
           }
 
-          if (isPinLockEnabled) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(
-              onClick = onLockNow,
+              onClick = onOpenAdvancedSettings,
               modifier =
                 Modifier
                   .minimumInteractiveComponentSize()
                   .clip(CircleShape)
                   .background(WhitePure.copy(alpha = 0.14f))
-                  .testTag("home_lock_now_button"),
+                  .testTag("home_advanced_settings_button"),
             ) {
               Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = "قفل التطبيق الآن",
+                imageVector = Icons.Filled.Tune,
+                contentDescription = "الإعدادات المتقدمة",
                 tint = WhitePure,
               )
+            }
+
+            if (isPinLockEnabled) {
+              IconButton(
+                onClick = onLockNow,
+                modifier =
+                  Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(WhitePure.copy(alpha = 0.14f))
+                    .testTag("home_lock_now_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Lock,
+                  contentDescription = "قفل التطبيق الآن",
+                  tint = WhitePure,
+                )
+              }
             }
           }
         }

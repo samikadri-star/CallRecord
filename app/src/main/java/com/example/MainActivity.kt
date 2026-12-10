@@ -64,14 +64,15 @@ import com.example.ui.CallRecorderViewModel
 import com.example.ui.PendingProtectedAction
 import com.example.ui.components.PinLockScreen
 import com.example.ui.components.PinVerifyDialog
+import com.example.ui.screens.AdvancedSettingsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CallRecorderTheme
 import com.example.ui.theme.CobaltBlue
-import com.example.ui.theme.IceBackground
 import com.example.ui.theme.IceContainer
-import com.example.ui.theme.IceSurfaceVariant
+
+private const val ROUTE_ADVANCED_SETTINGS = "advanced_settings"
 
 private sealed class AppTab(
   val route: String,
@@ -108,6 +109,7 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
   val settings by viewModel.settings.collectAsStateWithLifecycle()
   val allRecordings by viewModel.allRecordings.collectAsStateWithLifecycle()
   val filteredRecordings by viewModel.filteredRecordings.collectAsStateWithLifecycle()
+  val excludedContacts by viewModel.excludedContacts.collectAsStateWithLifecycle()
   val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
   val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
   val liveRecording by viewModel.liveRecording.collectAsStateWithLifecycle()
@@ -171,12 +173,19 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = navBackStackEntry?.destination?.route ?: AppTab.Home.route
+  val isTopLevelRoute = currentRoute != ROUTE_ADVANCED_SETTINGS
 
   val navigateToTab: (AppTab) -> Unit = { tab ->
     navController.navigate(tab.route) {
       popUpTo(navController.graph.findStartDestination().id) { saveState = true }
       launchSingleTop = true
       restoreState = true
+    }
+  }
+
+  val openAdvancedSettings: () -> Unit = {
+    navController.navigate(ROUTE_ADVANCED_SETTINGS) {
+      launchSingleTop = true
     }
   }
 
@@ -188,7 +197,7 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
       contentWindowInsets = WindowInsets.safeDrawing,
       snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
       bottomBar = {
-        if (!useNavigationRail) {
+        if (!useNavigationRail && isTopLevelRoute) {
           NavigationBar(
             windowInsets = WindowInsets.navigationBars,
             containerColor = MaterialTheme.colorScheme.surface,
@@ -235,7 +244,7 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
             )
             .padding(innerPadding)
       ) {
-        if (useNavigationRail) {
+        if (useNavigationRail && isTopLevelRoute) {
           NavigationRail(
             containerColor = MaterialTheme.colorScheme.surface,
           ) {
@@ -279,6 +288,7 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
                 onToggleAutoRecord = viewModel::toggleAutoRecord,
                 onStartOrStopManualRecording = viewModel::startOrStopManualRecording,
                 onLockAppNow = viewModel::lockAppNow,
+                onOpenAdvancedSettings = openAdvancedSettings,
                 onOpenAllRecordings = { navigateToTab(AppTab.Recordings) },
                 onPlayPause = viewModel::requestPlay,
                 onSeekTo = viewModel::seekTo,
@@ -311,6 +321,7 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
             composable(AppTab.Settings.route) {
               SettingsScreen(
                 settings = settings,
+                excludedContactsCount = excludedContacts.size,
                 permissionsGranted = permissionsGranted,
                 onToggleAutoRecord = viewModel::toggleAutoRecord,
                 onSelectAudioQuality = viewModel::selectAudioQuality,
@@ -318,6 +329,23 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
                 onDisablePin = viewModel::disablePinProtection,
                 onLockNow = viewModel::lockAppNow,
                 onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                onOpenAdvancedSettings = openAdvancedSettings,
+              )
+            }
+
+            composable(ROUTE_ADVANCED_SETTINGS) {
+              AdvancedSettingsScreen(
+                settings = settings,
+                excludedContacts = excludedContacts,
+                internalStoragePath = viewModel.internalStorageDisplayPath(),
+                externalStoragePath = viewModel.externalStorageDisplayPath(),
+                onNavigateBack = { navController.popBackStack() },
+                onSelectAudioQuality = viewModel::selectAudioQuality,
+                onSelectSampleRate = viewModel::selectAudioSampleRate,
+                onSelectStorageLocation = viewModel::selectStorageLocation,
+                onCustomFolderPicked = viewModel::setCustomFolderUri,
+                onAddExcludedContact = viewModel::addExcludedContact,
+                onRemoveExcludedContact = viewModel::removeExcludedContact,
               )
             }
           }

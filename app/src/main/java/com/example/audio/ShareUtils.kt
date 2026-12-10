@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.CallRecordingEntity
@@ -9,11 +10,15 @@ import java.io.File
 
 object ShareUtils {
   fun shareRecording(context: Context, recording: CallRecordingEntity): Boolean {
-    val file = File(recording.filePath)
-    if (!file.exists()) return false
-
-    val authority = "${context.packageName}.fileprovider"
-    val uri = FileProvider.getUriForFile(context, authority, file)
+    val uri: Uri =
+      if (recording.filePath.startsWith("content://")) {
+        Uri.parse(recording.filePath)
+      } else {
+        val file = File(recording.filePath)
+        if (!file.exists()) return false
+        val authority = "${context.packageName}.fileprovider"
+        FileProvider.getUriForFile(context, authority, file)
+      }
 
     val shareIntent =
       Intent(Intent.ACTION_SEND).apply {

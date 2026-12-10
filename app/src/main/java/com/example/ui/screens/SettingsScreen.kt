@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,6 +68,7 @@ import com.example.ui.theme.WhitePure
 @Composable
 fun SettingsScreen(
   settings: AppSettings,
+  excludedContactsCount: Int,
   permissionsGranted: Boolean,
   onToggleAutoRecord: (Boolean) -> Unit,
   onSelectAudioQuality: (AudioQuality) -> Unit,
@@ -73,6 +76,7 @@ fun SettingsScreen(
   onDisablePin: () -> Unit,
   onLockNow: () -> Unit,
   onRequestPermissions: () -> Unit,
+  onOpenAdvancedSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var showSetPinDialog by remember { mutableStateOf(false) }
@@ -127,6 +131,59 @@ fun SettingsScreen(
                 )
               }
             }
+          }
+        }
+      }
+
+      // Advanced Settings Entry Card
+      item {
+        Card(
+          onClick = onOpenAdvancedSettings,
+          shape = RoundedCornerShape(22.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+          border = BorderStroke(1.5.dp, OceanBlue.copy(alpha = 0.65f)),
+          modifier = Modifier.fillMaxWidth().testTag("open_advanced_settings_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(46.dp)
+                  .clip(CircleShape)
+                  .background(CobaltBlue),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Tune,
+                contentDescription = null,
+                tint = WhitePure,
+                modifier = Modifier.size(24.dp),
+              )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "الإعدادات المتقدمة",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+              Text(
+                text =
+                  "الجودة: ${settings.audioQuality.bitrateKbps}k • ${settings.storageLocation.arabicTitle} • مستثنون: $excludedContactsCount",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+              )
+            }
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+              contentDescription = "فتح الإعدادات المتقدمة",
+              tint = CobaltBlue,
+              modifier = Modifier.size(18.dp),
+            )
           }
         }
       }
