@@ -6,12 +6,15 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
+import com.example.data.CallAudioSourceMode
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,7 @@ class Mp3AudioRecorder(private val context: Context) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var recordingJob: Job? = null
   private var audioRecord: AudioRecord? = null
+  private var agc: AutomaticGainControl? = null
 
   @Volatile private var isRecordingFlag = false
   private var resolvedPathOrUri: String? = null
@@ -48,6 +52,7 @@ class Mp3AudioRecorder(private val context: Context) {
   private var startTimeMillis: Long = 0L
   private var activeBitrateKbps: Int = 192
   private var activeSampleRateHz: Int = 44100
+  private var smoothBoostGain: Float = 1.0f
 
   private val _amplitude = MutableStateFlow(0f)
   val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
@@ -60,6 +65,8 @@ class Mp3AudioRecorder(private val context: Context) {
     bitrateKbps: Int,
     sampleRateHz: Int,
     preferVoiceCallSource: Boolean,
+    callAudioSourceMode: CallAudioSourceMode = CallAudioSourceMode.AUTO_SMART,
+    voiceBoostEnabled: Boolean = true,
     fallbackDir: File,
     fallbackFileName: String,
   ): Boolean {
@@ -71,78 +78,41 @@ class Mp3AudioRecorder(private val context: Context) {
       return false
     }
 
-    val minBufferBytes =
-      AudioRecord.getMinBufferSize(
-        sampleRateHz,
-        AudioFormat.CHANNEL_IN_MONO,
-        AudioFormat.ENCODING_PCM_16BIT,
-      )
-    if (minBufferBytes <= 0) return false
+    val candidateSources = buildSourceCandidates(preferVoiceCallSource, callAudioSourceMode)
+    val sampleRates = buildSampleRateCandidates(sampleRateHz, preferVoiceCallSource)
 
-    val bufferSizeBytes = maxOf(minBufferBytes * 2, sampleRateHz / 5 * 2)
-    val sources =
-      if (preferVoiceCallSource) {
-        listOf(
-          MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-          MediaRecorder.AudioSource.VOICE_RECOGNITION,
-          MediaRecorder.AudioSource.MIC,
-        )
-      } else {
-        listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.DEFAULT)
-      }
+    val selected =
+      selectWorkingRecorder(
+        sources = candidateSources,
+        sampleRates = sampleRates,
+        probeNonSilence = preferVoiceCallSource,
+      ) ?: return false
 
-    var initializedRecord: AudioRecord? = null
-    for (source in sources) {
-      try {
-        val candidate =
-          AudioRecord(
-            source,
-            sampleRateHz,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            bufferSizeBytes,
-          )
-        if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-          initializedRecord = candidate
-          break
-        } else {
-          candidate.release()
-        }
-      } catch (_: SecurityException) {
-        return false
-      } catch (_: IllegalArgumentException) {
-        // Try next audio source
-      }
-    }
+    val recorder = selected.recorder
+    val effectiveSampleRate = selected.sampleRateHz
+    val bufferSizeBytes = selected.bufferSizeBytes
+    val prebufferedChunks = selected.initialChunks
 
-    val recorder = initializedRecord ?: return false
     val openedOutput = openTargetOutput(target, fallbackDir, fallbackFileName)
     if (openedOutput == null) {
-      recorder.release()
+      cleanupAudioRecordInstance(recorder)
       return false
+    }
+
+    if (voiceBoostEnabled) {
+      attachAgcSafely(recorder.audioSessionId)
     }
 
     audioRecord = recorder
     resolvedPathOrUri = openedOutput.first
     resolvedFileSizeBytes = 0L
     activeBitrateKbps = bitrateKbps
-    activeSampleRateHz = sampleRateHz
+    activeSampleRateHz = effectiveSampleRate
+    smoothBoostGain = 1.0f
     startTimeMillis = System.currentTimeMillis()
     _elapsedMs.value = 0L
     _amplitude.value = 0f
     isRecordingFlag = true
-
-    try {
-      recorder.startRecording()
-    } catch (_: IllegalStateException) {
-      try {
-        openedOutput.second.close()
-      } catch (_: Exception) {
-      }
-      cleanupRecorder()
-      isRecordingFlag = false
-      return false
-    }
 
     recordingJob =
       scope.launch {
@@ -150,11 +120,197 @@ class Mp3AudioRecorder(private val context: Context) {
           recorder = recorder,
           outputStream = openedOutput.second,
           bitrateKbps = bitrateKbps,
-          sampleRateHz = sampleRateHz,
-          bufferSizeShorts = bufferSizeBytes / 2,
+          sampleRateHz = effectiveSampleRate,
+          bufferSizeShorts = (bufferSizeBytes / 2).coerceAtLeast(1024),
+          voiceBoostEnabled = voiceBoostEnabled,
+          initialChunks = prebufferedChunks,
         )
       }
     return true
+  }
+
+  private data class SelectedRecorder(
+    val recorder: AudioRecord,
+    val sampleRateHz: Int,
+    val bufferSizeBytes: Int,
+    val initialChunks: List<ShortArray>,
+  )
+
+  private fun buildSourceCandidates(
+    preferVoiceCallSource: Boolean,
+    mode: CallAudioSourceMode,
+  ): List<Int> {
+    if (!preferVoiceCallSource) {
+      return listOf(
+        MediaRecorder.AudioSource.MIC,
+        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        MediaRecorder.AudioSource.DEFAULT,
+      )
+    }
+    return when (mode) {
+      CallAudioSourceMode.AUTO_SMART ->
+        listOf(
+          MediaRecorder.AudioSource.VOICE_CALL,
+          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.MIC,
+          MediaRecorder.AudioSource.DEFAULT,
+          MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+        )
+      CallAudioSourceMode.VOICE_CALL ->
+        listOf(
+          MediaRecorder.AudioSource.VOICE_CALL,
+          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.MIC,
+        )
+      CallAudioSourceMode.VOICE_RECOGNITION ->
+        listOf(
+          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.MIC,
+          MediaRecorder.AudioSource.DEFAULT,
+        )
+      CallAudioSourceMode.MIC ->
+        listOf(
+          MediaRecorder.AudioSource.MIC,
+          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.DEFAULT,
+        )
+      CallAudioSourceMode.VOICE_COMMUNICATION ->
+        listOf(
+          MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          MediaRecorder.AudioSource.MIC,
+        )
+    }.distinct()
+  }
+
+  private fun buildSampleRateCandidates(requestedHz: Int, preferVoiceCallSource: Boolean): List<Int> {
+    val list = mutableListOf(requestedHz)
+    if (preferVoiceCallSource) {
+      list.add(16000)
+      list.add(8000)
+    }
+    list.add(44100)
+    return list.distinct()
+  }
+
+  private fun selectWorkingRecorder(
+    sources: List<Int>,
+    sampleRates: List<Int>,
+    probeNonSilence: Boolean,
+  ): SelectedRecorder? {
+    var fallbackZeroSilenceCandidate: SelectedRecorder? = null
+
+    for (source in sources) {
+      for (rate in sampleRates) {
+        val minBufferBytes =
+          AudioRecord.getMinBufferSize(
+            rate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+          )
+        if (minBufferBytes <= 0) continue
+
+        val bufferSizeBytes = maxOf(minBufferBytes * 2, rate / 5 * 2)
+        val candidate =
+          try {
+            AudioRecord(
+              source,
+              rate,
+              AudioFormat.CHANNEL_IN_MONO,
+              AudioFormat.ENCODING_PCM_16BIT,
+              bufferSizeBytes,
+            )
+          } catch (_: SecurityException) {
+            null
+          } catch (_: IllegalArgumentException) {
+            null
+          } ?: continue
+
+        if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+          candidate.release()
+          continue
+        }
+
+        try {
+          candidate.startRecording()
+        } catch (_: IllegalStateException) {
+          cleanupAudioRecordInstance(candidate)
+          continue
+        } catch (_: SecurityException) {
+          cleanupAudioRecordInstance(candidate)
+          continue
+        }
+
+        val probeChunkSize = (rate / 25).coerceIn(320, bufferSizeBytes / 2)
+        val probeReads = if (probeNonSilence) 3 else 1
+        val capturedChunks = mutableListOf<ShortArray>()
+        var readFailed = false
+        var hasNonZeroSample = false
+
+        val scratch = ShortArray(probeChunkSize)
+        for (attempt in 0 until probeReads) {
+          val read =
+            try {
+              candidate.read(scratch, 0, scratch.size)
+            } catch (_: Exception) {
+              -1
+            }
+          if (read < 0) {
+            readFailed = true
+            break
+          }
+          if (read > 0) {
+            val copy = scratch.copyOf(read)
+            capturedChunks.add(copy)
+            if (!hasNonZeroSample) {
+              for (i in 0 until read) {
+                if (abs(copy[i].toInt()) > 4) {
+                  hasNonZeroSample = true
+                  break
+                }
+              }
+            }
+            if (hasNonZeroSample) break
+          }
+        }
+
+        if (readFailed) {
+          cleanupAudioRecordInstance(candidate)
+          continue
+        }
+
+        // If source reads all zeros during call mode (common when OEM mutes VOICE_CALL),
+        // keep it only as last resort and keep testing fallback sources.
+        if (probeNonSilence && !hasNonZeroSample) {
+          if (fallbackZeroSilenceCandidate == null) {
+            fallbackZeroSilenceCandidate =
+              SelectedRecorder(candidate, rate, bufferSizeBytes, capturedChunks)
+          } else {
+            cleanupAudioRecordInstance(candidate)
+          }
+          break
+        }
+
+        // Found an active non-silent recorder; release any silent backup we held.
+        fallbackZeroSilenceCandidate?.let { cleanupAudioRecordInstance(it.recorder) }
+        return SelectedRecorder(candidate, rate, bufferSizeBytes, capturedChunks)
+      }
+    }
+
+    return fallbackZeroSilenceCandidate
+  }
+
+  private fun attachAgcSafely(audioSessionId: Int) {
+    try {
+      if (AutomaticGainControl.isAvailable()) {
+        agc =
+          AutomaticGainControl.create(audioSessionId)?.apply {
+            enabled = true
+          }
+      }
+    } catch (_: Exception) {
+      agc = null
+    }
   }
 
   private fun openTargetOutput(
@@ -163,32 +319,69 @@ class Mp3AudioRecorder(private val context: Context) {
     fallbackFileName: String,
   ): Pair<String, OutputStream>? {
     if (target is RecordingTarget.SafTree) {
-      try {
-        val treeDocId = DocumentsContract.getTreeDocumentId(target.treeUri)
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(target.treeUri, treeDocId)
-        val createdUri =
-          DocumentsContract.createDocument(
-            context.contentResolver,
-            parentDocUri,
-            "audio/mpeg",
-            target.fileName,
-          )
-        if (createdUri != null) {
-          val stream = context.contentResolver.openOutputStream(createdUri)
-          if (stream != null) {
-            return createdUri.toString() to stream
+      val candidateNames =
+        listOf(
+          target.fileName,
+          appendUniqueSuffixToFileName(target.fileName, "${(1000..9999).random()}"),
+        )
+      for (docName in candidateNames) {
+        try {
+          val treeDocId = DocumentsContract.getTreeDocumentId(target.treeUri)
+          val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(target.treeUri, treeDocId)
+          val createdUri =
+            DocumentsContract.createDocument(
+              context.contentResolver,
+              parentDocUri,
+              "audio/mpeg",
+              docName,
+            )
+          if (createdUri != null) {
+            val stream = context.contentResolver.openOutputStream(createdUri)
+            if (stream != null) {
+              return createdUri.toString() to stream
+            }
           }
+        } catch (_: Exception) {
+          // Retry with unique name or fall back to internal app directory
         }
-      } catch (_: Exception) {
-        // Fall back to internal app directory if SAF folder permission is unavailable
       }
     }
 
-    val localFile =
+    val requestedFile =
       if (target is RecordingTarget.LocalFile) target.file
       else File(fallbackDir, fallbackFileName)
-    localFile.parentFile?.mkdirs()
-    return localFile.absolutePath to FileOutputStream(localFile)
+    val uniqueFile = resolveUniqueLocalFile(requestedFile)
+    uniqueFile.parentFile?.mkdirs()
+    return try {
+      uniqueFile.absolutePath to FileOutputStream(uniqueFile)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun resolveUniqueLocalFile(requested: File): File {
+    if (!requested.exists()) return requested
+    val parent = requested.parentFile
+    val name = requested.name
+    val dotIdx = name.lastIndexOf('.')
+    val stem = if (dotIdx > 0) name.substring(0, dotIdx) else name
+    val ext = if (dotIdx > 0) name.substring(dotIdx) else ""
+    var counter = 1
+    while (counter < 10_000) {
+      val candidate = File(parent, "${stem}_${counter}${ext}")
+      if (!candidate.exists()) return candidate
+      counter++
+    }
+    return File(parent, "${stem}_${System.nanoTime()}${ext}")
+  }
+
+  private fun appendUniqueSuffixToFileName(fileName: String, suffix: String): String {
+    val dotIdx = fileName.lastIndexOf('.')
+    return if (dotIdx > 0) {
+      "${fileName.substring(0, dotIdx)}_${suffix}${fileName.substring(dotIdx)}"
+    } else {
+      "${fileName}_${suffix}"
+    }
   }
 
   private fun encodeLoop(
@@ -197,6 +390,8 @@ class Mp3AudioRecorder(private val context: Context) {
     bitrateKbps: Int,
     sampleRateHz: Int,
     bufferSizeShorts: Int,
+    voiceBoostEnabled: Boolean,
+    initialChunks: List<ShortArray>,
   ) {
     val encoder =
       Jump3rMp3Encoder(
@@ -209,28 +404,74 @@ class Mp3AudioRecorder(private val context: Context) {
     val mp3Buffer = ByteArray((1.25 * bufferSizeShorts + 7200).toInt())
     var bytesWrittenTotal = 0L
 
-    outputStream.use { os ->
-      while (isRecordingFlag && scope.isActive) {
-        val readCount = recorder.read(pcmShorts, 0, pcmShorts.size)
-        if (readCount > 0) {
-          updateAmplitudeAndTime(pcmShorts, readCount)
-          val encodedBytes = encoder.encodeMonoPcm16(pcmShorts, readCount, pcmInts, mp3Buffer)
-          if (encodedBytes > 0) {
-            os.write(mp3Buffer, 0, encodedBytes)
-            bytesWrittenTotal += encodedBytes
+    try {
+      outputStream.use { os ->
+        for (chunk in initialChunks) {
+          val len = chunk.size.coerceAtMost(pcmShorts.size)
+          if (len > 0) {
+            System.arraycopy(chunk, 0, pcmShorts, 0, len)
+            if (voiceBoostEnabled) {
+              applyAdaptiveVoiceBoost(pcmShorts, len)
+            }
+            updateAmplitudeAndTime(pcmShorts, len)
+            val encodedBytes = encoder.encodeMonoPcm16(pcmShorts, len, pcmInts, mp3Buffer)
+            if (encodedBytes > 0) {
+              os.write(mp3Buffer, 0, encodedBytes)
+              bytesWrittenTotal += encodedBytes
+            }
           }
         }
-      }
-      val flushedBytes = encoder.flush(mp3Buffer)
-      if (flushedBytes > 0) {
-        os.write(mp3Buffer, 0, flushedBytes)
-        bytesWrittenTotal += flushedBytes
-      }
-      os.flush()
-    }
 
-    resolvedFileSizeBytes = bytesWrittenTotal
-    encoder.close()
+        while (isRecordingFlag && scope.isActive) {
+          val readCount = recorder.read(pcmShorts, 0, pcmShorts.size)
+          if (readCount > 0) {
+            if (voiceBoostEnabled) {
+              applyAdaptiveVoiceBoost(pcmShorts, readCount)
+            }
+            updateAmplitudeAndTime(pcmShorts, readCount)
+            val encodedBytes = encoder.encodeMonoPcm16(pcmShorts, readCount, pcmInts, mp3Buffer)
+            if (encodedBytes > 0) {
+              os.write(mp3Buffer, 0, encodedBytes)
+              bytesWrittenTotal += encodedBytes
+            }
+          }
+        }
+        val flushedBytes = encoder.flush(mp3Buffer)
+        if (flushedBytes > 0) {
+          os.write(mp3Buffer, 0, flushedBytes)
+          bytesWrittenTotal += flushedBytes
+        }
+        os.flush()
+      }
+    } finally {
+      resolvedFileSizeBytes = bytesWrittenTotal
+      encoder.close()
+    }
+  }
+
+  private fun applyAdaptiveVoiceBoost(samples: ShortArray, count: Int) {
+    if (count <= 0) return
+    var peak = 0
+    for (i in 0 until count) {
+      val v = abs(samples[i].toInt())
+      if (v > peak) peak = v
+    }
+    // Skip boosting pure background noise floor; gently lift quiet voice (e.g. caller from earpiece)
+    val desiredGain =
+      when {
+        peak < 60 -> 1.0f
+        peak < 4500 -> (14000f / peak.toFloat()).coerceIn(1.0f, 5.5f)
+        peak > 24000 -> (26000f / peak.toFloat()).coerceIn(0.6f, 1.0f)
+        else -> 1.25f
+      }
+    smoothBoostGain = smoothBoostGain * 0.7f + desiredGain * 0.3f
+
+    if (smoothBoostGain > 1.02f || smoothBoostGain < 0.98f) {
+      for (i in 0 until count) {
+        val scaled = (samples[i] * smoothBoostGain).toInt()
+        samples[i] = scaled.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+      }
+    }
   }
 
   private fun updateAmplitudeAndTime(samples: ShortArray, count: Int) {
@@ -263,6 +504,7 @@ class Mp3AudioRecorder(private val context: Context) {
     _elapsedMs.value = 0L
 
     if (pathOrUri.isNullOrBlank() || resolvedFileSizeBytes <= 0L) {
+      deleteOrphanOutput(pathOrUri)
       return null
     }
     val finalSize =
@@ -281,7 +523,35 @@ class Mp3AudioRecorder(private val context: Context) {
     )
   }
 
+  private fun deleteOrphanOutput(pathOrUri: String?) {
+    if (pathOrUri.isNullOrBlank()) return
+    try {
+      if (pathOrUri.startsWith("content://")) {
+        DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(pathOrUri))
+      } else {
+        File(pathOrUri).takeIf { it.exists() }?.delete()
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun cleanupAudioRecordInstance(record: AudioRecord) {
+    try {
+      record.stop()
+    } catch (_: Exception) {
+    }
+    try {
+      record.release()
+    } catch (_: Exception) {
+    }
+  }
+
   private fun cleanupRecorder() {
+    try {
+      agc?.release()
+    } catch (_: Exception) {
+    }
+    agc = null
     try {
       audioRecord?.release()
     } catch (_: Exception) {

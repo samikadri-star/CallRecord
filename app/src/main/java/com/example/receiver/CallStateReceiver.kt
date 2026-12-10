@@ -28,15 +28,19 @@ class CallStateReceiver : BroadcastReceiver() {
 
     when (state) {
       TelephonyManager.EXTRA_STATE_RINGING -> {
-        wasRinging = true
+        RecordingSessionMonitor.wasRingingState = true
         if (phoneNumber.isNotBlank()) {
-          lastPhoneNumber = phoneNumber
+          RecordingSessionMonitor.lastKnownIncomingNumber = phoneNumber
         }
       }
       TelephonyManager.EXTRA_STATE_OFFHOOK -> {
         val direction =
-          if (wasRinging) CallDirection.INCOMING else CallDirection.OUTGOING
-        val numberToSave = phoneNumber.ifBlank { lastPhoneNumber }
+          if (RecordingSessionMonitor.wasRingingState) CallDirection.INCOMING
+          else CallDirection.OUTGOING
+        val numberToSave = phoneNumber.ifBlank { RecordingSessionMonitor.lastKnownIncomingNumber }
+
+        // If already recording via CallRecorderService's active telephony observer, avoid duplicate start
+        if (RecordingSessionMonitor.status.value.isRecording) return
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -57,7 +61,7 @@ class CallStateReceiver : BroadcastReceiver() {
             val isExcluded =
               numberToSave.isNotBlank() && repository.isNumberExcluded(numberToSave)
 
-            if (hasMicPermission && autoRecord && !isExcluded) {
+            if (hasMicPermission && autoRecord && !isExcluded && !RecordingSessionMonitor.status.value.isRecording) {
               CallRecorderService.startRecording(
                 context = appCtx,
                 phoneNumber = numberToSave,
@@ -70,17 +74,12 @@ class CallStateReceiver : BroadcastReceiver() {
         }
       }
       TelephonyManager.EXTRA_STATE_IDLE -> {
-        wasRinging = false
-        lastPhoneNumber = ""
+        RecordingSessionMonitor.wasRingingState = false
+        RecordingSessionMonitor.lastKnownIncomingNumber = ""
         if (RecordingSessionMonitor.status.value.isRecording) {
           CallRecorderService.stopRecording(context.applicationContext)
         }
       }
     }
-  }
-
-  companion object {
-    @Volatile private var wasRinging = false
-    @Volatile private var lastPhoneNumber = ""
   }
 }

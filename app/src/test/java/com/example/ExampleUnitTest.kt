@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.audio.Jump3rMp3Encoder
+import com.example.data.AppSettings
 import com.example.data.AudioSampleRate
+import com.example.data.CallAudioSourceMode
 import com.example.data.ExcludedContactEntity
 import com.example.data.PhoneNumberUtils
 import com.example.data.PinSecurity
@@ -59,6 +61,13 @@ class ExampleUnitTest {
     assertEquals(AudioSampleRate.RATE_44100, AudioSampleRate.fromHz(99999))
     assertEquals(StorageLocation.CUSTOM_FOLDER, StorageLocation.fromStorage("CUSTOM_FOLDER"))
     assertEquals(StorageLocation.APP_PRIVATE, StorageLocation.fromStorage(null))
+    assertEquals(CallAudioSourceMode.VOICE_CALL, CallAudioSourceMode.fromStorage("VOICE_CALL"))
+    assertEquals(CallAudioSourceMode.AUTO_SMART, CallAudioSourceMode.fromStorage("UNKNOWN"))
+
+    val defaults = AppSettings()
+    assertEquals(CallAudioSourceMode.AUTO_SMART, defaults.callAudioSource)
+    assertTrue(defaults.voiceBoostEnabled)
+    assertFalse(defaults.autoSpeakerphoneEnabled)
   }
 
   @Test

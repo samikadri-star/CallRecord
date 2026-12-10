@@ -1,9 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.PlaybackState
@@ -13,6 +17,7 @@ import com.example.data.AppDatabase
 import com.example.data.AppSettings
 import com.example.data.AudioQuality
 import com.example.data.AudioSampleRate
+import com.example.data.CallAudioSourceMode
 import com.example.data.CallDirection
 import com.example.data.CallRecordingEntity
 import com.example.data.CallRecordingRepository
@@ -120,10 +125,59 @@ class CallRecorderViewModel(application: Application) : AndroidViewModel(applica
   private val _uiMessage = MutableStateFlow<String?>(null)
   val uiMessage: StateFlow<String?> = _uiMessage.asStateFlow()
 
+  private val _isIgnoringBatteryOptimizations = MutableStateFlow(checkIgnoringBatteryOptimizations())
+  val isIgnoringBatteryOptimizations: StateFlow<Boolean> =
+    _isIgnoringBatteryOptimizations.asStateFlow()
+
   init {
     viewModelScope.launch {
       val initialSettings = settingsManager.settingsFlow.first()
       _isUnlocked.value = !initialSettings.isPinLockEnabled
+    }
+  }
+
+  private fun checkIgnoringBatteryOptimizations(): Boolean {
+    return try {
+      val app = getApplication<Application>()
+      val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  fun refreshBatteryOptimizationStatus() {
+    _isIgnoringBatteryOptimizations.value = checkIgnoringBatteryOptimizations()
+  }
+
+  fun syncBackgroundMonitoring(permissionsGranted: Boolean) {
+    val app = getApplication<Application>()
+    if (settings.value.autoRecordEnabled && permissionsGranted) {
+      CallRecorderService.startMonitoring(app)
+    } else if (!settings.value.autoRecordEnabled) {
+      CallRecorderService.stopMonitoring(app)
+    }
+  }
+
+  fun openBatteryOptimizationSettings() {
+    val app = getApplication<Application>()
+    val batteryIntent =
+      Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    try {
+      app.startActivity(batteryIntent)
+    } catch (_: ActivityNotFoundException) {
+      val appDetailsIntent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+          data = Uri.fromParts("package", app.packageName, null)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      try {
+        app.startActivity(appDetailsIntent)
+      } catch (_: ActivityNotFoundException) {
+        _uiMessage.value = "افتح إعدادات الهاتف > البطارية واستثنِ التطبيق لتشغيله بالخلفية"
+      }
     }
   }
 
@@ -160,6 +214,30 @@ class CallRecorderViewModel(application: Application) : AndroidViewModel(applica
     viewModelScope.launch {
       settingsManager.setAudioSampleRate(sampleRate)
       _uiMessage.value = "تم ضبط معدل العينات: ${sampleRate.arabicLabel}"
+    }
+  }
+
+  fun selectCallAudioSource(source: CallAudioSourceMode) {
+    viewModelScope.launch {
+      settingsManager.setCallAudioSource(source)
+      _uiMessage.value = "تم ضبط مصدر الصوت: ${source.arabicTitle}"
+    }
+  }
+
+  fun toggleVoiceBoost(enabled: Boolean) {
+    viewModelScope.launch {
+      settingsManager.setVoiceBoostEnabled(enabled)
+      _uiMessage.value =
+        if (enabled) "تم تفعيل تضخيم وتنقية صوت المتصلين" else "تم إيقاف تضخيم الصوت"
+    }
+  }
+
+  fun toggleAutoSpeakerphone(enabled: Boolean) {
+    viewModelScope.launch {
+      settingsManager.setAutoSpeakerphoneEnabled(enabled)
+      _uiMessage.value =
+        if (enabled) "سيتم تفعيل مكبر الصوت تلقائياً لالتقاط الطرفين"
+        else "تم إيقاف تشغيل مكبر الصوت التلقائي"
     }
   }
 
@@ -342,6 +420,10 @@ class CallRecorderViewModel(application: Application) : AndroidViewModel(applica
 
   fun clearMessage() {
     _uiMessage.value = null
+  }
+
+  fun clearRecordingError() {
+    RecordingSessionMonitor.clearError()
   }
 
   private fun executeShare(recording: CallRecordingEntity) {

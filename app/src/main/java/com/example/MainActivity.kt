@@ -39,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -114,6 +118,8 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
   val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
   val liveRecording by viewModel.liveRecording.collectAsStateWithLifecycle()
   val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+  val isIgnoringBatteryOptimizations by
+    viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
   val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
   val lockError by viewModel.lockError.collectAsStateWithLifecycle()
   val pendingAction by viewModel.pendingAction.collectAsStateWithLifecycle()
@@ -141,11 +147,31 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
 
   var permissionsGranted by remember { mutableStateOf(checkPermissionsGranted()) }
 
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        val granted = checkPermissionsGranted()
+        permissionsGranted = granted
+        viewModel.refreshBatteryOptimizationStatus()
+        viewModel.syncBackgroundMonitoring(granted)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  LaunchedEffect(settings.autoRecordEnabled, permissionsGranted) {
+    viewModel.syncBackgroundMonitoring(permissionsGranted)
+  }
+
   val permissionLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-      permissionsGranted = checkPermissionsGranted()
+      val granted = checkPermissionsGranted()
+      permissionsGranted = granted
+      viewModel.syncBackgroundMonitoring(granted)
     }
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -153,6 +179,13 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
     uiMessage?.let { msg ->
       snackbarHostState.showSnackbar(msg)
       viewModel.clearMessage()
+    }
+  }
+
+  LaunchedEffect(liveRecording.errorMessage) {
+    liveRecording.errorMessage?.let { msg ->
+      snackbarHostState.showSnackbar(msg)
+      viewModel.clearRecordingError()
     }
   }
 
@@ -282,7 +315,9 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
                   liveRecording = liveRecording,
                   playbackState = playbackState,
                   permissionsGranted = permissionsGranted,
+                  isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                   onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                  onOpenBatterySettings = viewModel::openBatteryOptimizationSettings,
                   onToggleAutoRecord = viewModel::toggleAutoRecord,
                   onStartOrStopManualRecording = viewModel::startOrStopManualRecording,
                   onLockAppNow = viewModel::lockAppNow,
@@ -321,12 +356,14 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
                   settings = settings,
                   excludedContactsCount = excludedContacts.size,
                   permissionsGranted = permissionsGranted,
+                  isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                   onToggleAutoRecord = viewModel::toggleAutoRecord,
                   onSelectAudioQuality = viewModel::selectAudioQuality,
                   onSavePin = viewModel::saveNewPin,
                   onDisablePin = viewModel::disablePinProtection,
                   onLockNow = viewModel::lockAppNow,
                   onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                  onOpenBatterySettings = viewModel::openBatteryOptimizationSettings,
                   onOpenAdvancedSettings = openAdvancedSettings,
                 )
               }
@@ -340,6 +377,9 @@ fun CallRecorderApp(viewModel: CallRecorderViewModel = viewModel()) {
                   onNavigateBack = { navController.popBackStack() },
                   onSelectAudioQuality = viewModel::selectAudioQuality,
                   onSelectSampleRate = viewModel::selectAudioSampleRate,
+                  onSelectCallAudioSource = viewModel::selectCallAudioSource,
+                  onToggleVoiceBoost = viewModel::toggleVoiceBoost,
+                  onToggleAutoSpeakerphone = viewModel::toggleAutoSpeakerphone,
                   onSelectStorageLocation = viewModel::selectStorageLocation,
                   onCustomFolderPicked = viewModel::setCustomFolderUri,
                   onAddExcludedContact = viewModel::addExcludedContact,

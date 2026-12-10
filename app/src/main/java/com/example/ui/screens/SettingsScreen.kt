@@ -70,12 +70,14 @@ fun SettingsScreen(
   settings: AppSettings,
   excludedContactsCount: Int,
   permissionsGranted: Boolean,
+  isIgnoringBatteryOptimizations: Boolean,
   onToggleAutoRecord: (Boolean) -> Unit,
   onSelectAudioQuality: (AudioQuality) -> Unit,
   onSavePin: (String) -> Unit,
   onDisablePin: () -> Unit,
   onLockNow: () -> Unit,
   onRequestPermissions: () -> Unit,
+  onOpenBatterySettings: () -> Unit,
   onOpenAdvancedSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -357,35 +359,67 @@ fun SettingsScreen(
         }
       }
 
-      // Permissions Card
+      // Permissions & Background Operation Card
       item {
         SettingsSectionCard(
-          title = "الصلاحيات والأذونات",
+          title = "الصلاحيات والعمل بالخلفية",
           icon = Icons.Filled.Security,
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = if (permissionsGranted) "جميع الصلاحيات ممنوحة" else "صلاحيات ناقصة",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = "الميكروفون، حالة الهاتف، والإشعارات",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = if (permissionsGranted) "جميع الصلاحيات ممنوحة" else "صلاحيات ناقصة",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "الميكروفون، حالة الهاتف، والإشعارات",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              if (!permissionsGranted) {
+                Button(
+                  onClick = onRequestPermissions,
+                  shape = RoundedCornerShape(12.dp),
+                ) {
+                  Text("منح الإذن")
+                }
+              }
             }
-            if (!permissionsGranted) {
-              Button(
-                onClick = onRequestPermissions,
-                shape = RoundedCornerShape(12.dp),
-              ) {
-                Text("منح الإذن")
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text =
+                    if (isIgnoringBatteryOptimizations) "العمل في الخلفية مستثنى من البطارية"
+                    else "استثناء تحسين البطارية غير مفعّل",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "يساعد على بقاء خدمة تسجيل المكالمات نشطة عند إغلاق الشاشة",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              if (!isIgnoringBatteryOptimizations) {
+                OutlinedButton(
+                  onClick = onOpenBatterySettings,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.testTag("settings_battery_button"),
+                ) {
+                  Text("البطارية")
+                }
               }
             }
           }

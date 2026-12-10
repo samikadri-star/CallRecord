@@ -58,10 +58,50 @@ enum class AudioSampleRate(
   }
 }
 
+enum class CallAudioSourceMode(
+  val storageValue: String,
+  val arabicTitle: String,
+  val arabicSubtitle: String,
+) {
+  AUTO_SMART(
+    storageValue = "AUTO_SMART",
+    arabicTitle = "تلقائي ذكي للطرفين (موصى به)",
+    arabicSubtitle = "يجرّب خط المكالمة المباشر أولاً ثم ينتقل تلقائياً لأفضل مصدر غير صامت",
+  ),
+  VOICE_CALL(
+    storageValue = "VOICE_CALL",
+    arabicTitle = "خط المكالمة المباشر (VOICE_CALL)",
+    arabicSubtitle = "يلتقط صوت المتصل والمستقبل داخلياً على الأجهزة الداعمة",
+  ),
+  VOICE_RECOGNITION(
+    storageValue = "VOICE_RECOGNITION",
+    arabicTitle = "ميكروفون عالي الحساسية (VOICE_RECOGNITION)",
+    arabicSubtitle = "حساسية أعلى لصوت الطرفين بدون كتم تصفية المكالمات",
+  ),
+  MIC(
+    storageValue = "MIC",
+    arabicTitle = "الميكروفون القياسي (MIC)",
+    arabicSubtitle = "تسجيل مباشر عبر ميكروفون الجهاز مع تضخيم الصوت",
+  ),
+  VOICE_COMMUNICATION(
+    storageValue = "VOICE_COMMUNICATION",
+    arabicTitle = "اتصال صوتي (VOICE_COMMUNICATION)",
+    arabicSubtitle = "مناسب لمكالمات الإنترنت والتطبيقات الصوتية",
+  );
+
+  companion object {
+    fun fromStorage(value: String?): CallAudioSourceMode =
+      entries.firstOrNull { it.storageValue == value } ?: AUTO_SMART
+  }
+}
+
 data class AppSettings(
   val autoRecordEnabled: Boolean = true,
   val audioQuality: AudioQuality = AudioQuality.HIGH_192,
   val sampleRate: AudioSampleRate = AudioSampleRate.RATE_44100,
+  val callAudioSource: CallAudioSourceMode = CallAudioSourceMode.AUTO_SMART,
+  val voiceBoostEnabled: Boolean = true,
+  val autoSpeakerphoneEnabled: Boolean = false,
   val storageLocation: StorageLocation = StorageLocation.APP_PRIVATE,
   val customStorageUri: String = "",
   val customStorageLabel: String = "",
@@ -75,6 +115,9 @@ class SettingsManager(private val context: Context) {
     val AUTO_RECORD_ENABLED = booleanPreferencesKey("auto_record_enabled")
     val BITRATE_KBPS = intPreferencesKey("bitrate_kbps")
     val SAMPLE_RATE_HZ = intPreferencesKey("sample_rate_hz")
+    val CALL_AUDIO_SOURCE = stringPreferencesKey("call_audio_source")
+    val VOICE_BOOST_ENABLED = booleanPreferencesKey("voice_boost_enabled")
+    val AUTO_SPEAKERPHONE_ENABLED = booleanPreferencesKey("auto_speakerphone_enabled")
     val STORAGE_LOCATION = stringPreferencesKey("storage_location")
     val CUSTOM_STORAGE_URI = stringPreferencesKey("custom_storage_uri")
     val CUSTOM_STORAGE_LABEL = stringPreferencesKey("custom_storage_label")
@@ -91,6 +134,9 @@ class SettingsManager(private val context: Context) {
           AudioQuality.fromBitrate(prefs[Keys.BITRATE_KBPS] ?: AudioQuality.HIGH_192.bitrateKbps),
         sampleRate =
           AudioSampleRate.fromHz(prefs[Keys.SAMPLE_RATE_HZ] ?: AudioSampleRate.RATE_44100.hz),
+        callAudioSource = CallAudioSourceMode.fromStorage(prefs[Keys.CALL_AUDIO_SOURCE]),
+        voiceBoostEnabled = prefs[Keys.VOICE_BOOST_ENABLED] ?: true,
+        autoSpeakerphoneEnabled = prefs[Keys.AUTO_SPEAKERPHONE_ENABLED] ?: false,
         storageLocation = StorageLocation.fromStorage(prefs[Keys.STORAGE_LOCATION]),
         customStorageUri = prefs[Keys.CUSTOM_STORAGE_URI].orEmpty(),
         customStorageLabel = prefs[Keys.CUSTOM_STORAGE_LABEL].orEmpty(),
@@ -121,6 +167,24 @@ class SettingsManager(private val context: Context) {
   suspend fun setAudioSampleRate(sampleRate: AudioSampleRate) {
     context.settingsDataStore.edit { prefs ->
       prefs[Keys.SAMPLE_RATE_HZ] = sampleRate.hz
+    }
+  }
+
+  suspend fun setCallAudioSource(source: CallAudioSourceMode) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.CALL_AUDIO_SOURCE] = source.storageValue
+    }
+  }
+
+  suspend fun setVoiceBoostEnabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.VOICE_BOOST_ENABLED] = enabled
+    }
+  }
+
+  suspend fun setAutoSpeakerphoneEnabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.AUTO_SPEAKERPHONE_ENABLED] = enabled
     }
   }
 

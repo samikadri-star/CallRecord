@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.PhoneDisabled
 import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.SettingsVoice
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +54,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -75,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppSettings
 import com.example.data.AudioQuality
 import com.example.data.AudioSampleRate
+import com.example.data.CallAudioSourceMode
 import com.example.data.ExcludedContactEntity
 import com.example.data.StorageLocation
 import com.example.ui.theme.CobaltBlue
@@ -95,6 +99,9 @@ fun AdvancedSettingsScreen(
   onNavigateBack: () -> Unit,
   onSelectAudioQuality: (AudioQuality) -> Unit,
   onSelectSampleRate: (AudioSampleRate) -> Unit,
+  onSelectCallAudioSource: (CallAudioSourceMode) -> Unit,
+  onToggleVoiceBoost: (Boolean) -> Unit,
+  onToggleAutoSpeakerphone: (Boolean) -> Unit,
   onSelectStorageLocation: (StorageLocation) -> Unit,
   onCustomFolderPicked: (Uri) -> Unit,
   onAddExcludedContact: (displayName: String, phoneNumber: String) -> Unit,
@@ -255,6 +262,107 @@ fun AdvancedSettingsScreen(
                 selected = selected,
                 testTag = "adv_sample_rate_${rate.hz}",
                 onClick = { onSelectSampleRate(rate) },
+              )
+            }
+          }
+        }
+      }
+
+      // 1B. Two-Way Call Audio Source & Voice Clarity Boost
+      item {
+        AdvancedSectionCard(
+          title = "التقاط صوت المتصلين (الطرفين)",
+          subtitle = "تحكم بمصدر الصوت وتضخيم صوت الطرف الآخر أثناء المكالمات",
+          icon = Icons.Filled.SettingsVoice,
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CallAudioSourceMode.entries.forEach { mode ->
+              val selected = settings.callAudioSource == mode
+              SelectableOptionTile(
+                title = mode.arabicTitle,
+                subtitle = mode.arabicSubtitle,
+                selected = selected,
+                testTag = "adv_audio_source_${mode.storageValue}",
+                onClick = { onSelectCallAudioSource(mode) },
+              )
+            }
+
+            HorizontalDivider(
+              modifier = Modifier.padding(vertical = 4.dp),
+              color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "تضخيم وتنقية صوت الطرفين (AGC)",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "يرفع وضوح صوت الطرف الآخر تلقائياً أثناء التسجيل",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = settings.voiceBoostEnabled,
+                onCheckedChange = onToggleVoiceBoost,
+                colors =
+                  SwitchDefaults.colors(
+                    checkedThumbColor = WhitePure,
+                    checkedTrackColor = OceanBlue,
+                  ),
+                modifier = Modifier.testTag("adv_voice_boost_switch"),
+              )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "تشغيل مكبر الصوت تلقائياً أثناء المكالمة",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "موصى به في أندرويد 10 وما فوق لالتقاط صوت الطرفين بوضوح عبر الميكروفون",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = settings.autoSpeakerphoneEnabled,
+                onCheckedChange = onToggleAutoSpeakerphone,
+                colors =
+                  SwitchDefaults.colors(
+                    checkedThumbColor = WhitePure,
+                    checkedTrackColor = OceanBlue,
+                  ),
+                modifier = Modifier.testTag("adv_auto_speaker_switch"),
+              )
+            }
+
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text =
+                  "تنبيه: تقيد بعض إصدارات أندرويد 10+ تسجيل خط المكالمة الداخلي لأسباب أمنية؛ في هذه الحالة يساعد تفعيل تضخيم الصوت ومكبر الصوت التلقائي على تسجيل صوت الطرفين بوضوح.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(12.dp),
               )
             }
           }

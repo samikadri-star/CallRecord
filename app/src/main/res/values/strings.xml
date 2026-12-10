@@ -6,7 +6,11 @@
     <string name="developer_credit">تصميم وتطوير: سامي القادري ٧٧٧٤٨٤١٦٠</string>
     <string name="notification_channel_name">خدمة تسجيل المكالمات</string>
     <string name="notification_channel_desc">إشعار مستمر أثناء تسجيل المكالمات تلقائياً بصيغة MP3</string>
+    <string name="notification_monitor_channel_name">مراقبة المكالمات بالخلفية</string>
+    <string name="notification_monitor_channel_desc">يبقي التسجيل التلقائي جاهزاً في الخلفية عند ورود المكالمات</string>
     <string name="notification_recording_title">جاري تسجيل المكالمة...</string>
     <string name="notification_recording_text">يتم الحفظ تلقائياً بجودة MP3 عالية</string>
+    <string name="notification_standby_title">مسجل المكالمات يعمل بالخلفية</string>
+    <string name="notification_standby_text">جاهز لتسجيل المكالمات تلقائياً بصيغة MP3</string>
     <string name="share_recording_title">مشاركة التسجيل الصوتي</string>
 </resources>

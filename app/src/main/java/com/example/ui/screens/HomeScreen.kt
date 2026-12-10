@@ -89,7 +89,9 @@ fun HomeScreen(
   liveRecording: LiveRecordingStatus,
   playbackState: PlaybackState,
   permissionsGranted: Boolean,
+  isIgnoringBatteryOptimizations: Boolean,
   onRequestPermissions: () -> Unit,
+  onOpenBatterySettings: () -> Unit,
   onToggleAutoRecord: (Boolean) -> Unit,
   onStartOrStopManualRecording: () -> Unit,
   onLockAppNow: () -> Unit,
@@ -127,12 +129,17 @@ fun HomeScreen(
         item {
           PermissionPromptCard(onRequestPermissions = onRequestPermissions)
         }
+      } else if (settings.autoRecordEnabled && !isIgnoringBatteryOptimizations) {
+        item {
+          BatteryOptimizationPromptCard(onOpenBatterySettings = onOpenBatterySettings)
+        }
       }
 
       // 3. Automatic Call Recording Status Card
       item {
         AutoRecordStatusCard(
           autoRecordEnabled = settings.autoRecordEnabled,
+          isMonitoringActive = liveRecording.isMonitoringActive,
           bitrateKbps = settings.audioQuality.bitrateKbps,
           onToggle = onToggleAutoRecord,
         )
@@ -387,8 +394,52 @@ private fun PermissionPromptCard(onRequestPermissions: () -> Unit) {
 }
 
 @Composable
+private fun BatteryOptimizationPromptCard(onOpenBatterySettings: () -> Unit) {
+  Card(
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, OceanBlue.copy(alpha = 0.45f)),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Tune,
+        contentDescription = "تحسين العمل بالخلفية",
+        tint = CobaltBlue,
+        modifier = Modifier.size(28.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "ضمان التسجيل في الخلفية",
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onSurface,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "لضمان عدم إيقاف النظام للتسجيل التلقائي، استثنِ التطبيق من تحسين البطارية.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Button(
+        onClick = onOpenBatterySettings,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.testTag("home_battery_settings_button"),
+      ) {
+        Text("تفعيل")
+      }
+    }
+  }
+}
+
+@Composable
 private fun AutoRecordStatusCard(
   autoRecordEnabled: Boolean,
+  isMonitoringActive: Boolean,
   bitrateKbps: Int,
   onToggle: (Boolean) -> Unit,
 ) {
@@ -449,7 +500,12 @@ private fun AutoRecordStatusCard(
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = "الحفظ التلقائي بصيغة MP3 • $bitrateKbps kbps",
+            text =
+              if (autoRecordEnabled && isMonitoringActive) {
+                "خدمة الخلفية نشطة • MP3 ($bitrateKbps kbps)"
+              } else {
+                "الحفظ التلقائي بصيغة MP3 • $bitrateKbps kbps"
+              },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
